@@ -1,0 +1,17 @@
+{
+  "name": "camino-a-belen",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Juego de Adviento para recorrer en grupo los pasos bíblicos hasta el nacimiento de Jesús. Español, português e italiano.",
+  "license": "MIT",
+  "repository": "github:leonardo-ccavalcante/camino_belem",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "build:single": "node scripts/build-single.js",
+    "test": "node test/suite.js && node test/estres.js",
+    "test:suite": "node test/suite.js",
+    "test:estres": "node test/estres.js"
+  }
+}
