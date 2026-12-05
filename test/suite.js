@@ -1,0 +1,399 @@
+/* Batería completa contra el servidor real (server.js): datos, escenas, audio, partidas en un dispositivo (1, 2, 5 y 14 personas),
+   varios dispositivos con almacén simulado (el contrato del artefacto de Claude), idiomas, y sincronización real por el servidor.
+   Uso: npm test   ·   requiere Playwright (npm i --no-save playwright && npx playwright install chromium).
+   Variables opcionales: PW (ruta al módulo playwright), CHROME (ruta a un Chrome/Chromium ya instalado), PUERTO. */
+const {chromium}=require(process.env.PW||'playwright'); const fs=require('fs'), http=require('http'), path=require('path'), {spawn,execFileSync}=require('child_process');
+let ok=0, ko=0; const fallos=[];
+const t=(c,m,extra)=>{ if(c){ok++;} else {ko++; fallos.push(m+(extra!==undefined?' → '+JSON.stringify(extra):'')); console.log('  ✗ '+m, extra!==undefined?JSON.stringify(extra).slice(0,300):'');} };
+const sec=n=>console.log('\n== '+n);
+const PUERTO=process.env.PUERTO||'8766', ORIGEN='http://127.0.0.1:'+PUERTO, RAIZ=path.resolve(__dirname,'..');
+const pide=(ruta,opt={})=>new Promise(res=>{ const r=http.request(ORIGEN+ruta,{method:opt.method||'GET',headers:opt.headers||{}},q=>{ const c=[]; q.on('data',x=>c.push(x)); q.on('end',()=>res({status:q.statusCode,headers:q.headers,body:Buffer.concat(c).toString('utf8')})); }); r.on('error',()=>res({status:0,headers:{},body:''})); if(opt.body!==undefined) r.write(opt.body); r.end(); });
+let proc=null;
+async function arranca(){ proc=spawn(process.execPath,[path.join(RAIZ,'server.js')],{env:{...process.env,PORT:PUERTO},stdio:'ignore'}); for(let i=0;i<60;i++){ if((await pide('/health')).status===200) return; await new Promise(r=>setTimeout(r,100)); } throw new Error('el servidor no arranca'); }
+async function para(){ if(!proc) return; const p=proc; proc=null; await new Promise(r=>{ p.on('exit',r); p.kill('SIGTERM'); }); }
+const URL=ORIGEN+'/index.html';
+/* almacén compartido simulado, con la misma forma que la capacidad db: set reemplaza, update mezcla objetos, el eco llega a todos */
+function Sala(){ let store=null; const pages=new Set();
+  const merge=(a,b)=>{for(const k in b){ if(b[k]&&typeof b[k]==='object'&&!Array.isArray(b[k])&&a[k]&&typeof a[k]==='object'&&!Array.isArray(a[k])) merge(a[k],b[k]); else a[k]=b[k]; } return a;};
+  const push=async()=>{const j=JSON.stringify(store); for(const p of pages){ if(!p.isClosed()) p.evaluate(j=>window.__dbPush&&window.__dbPush(j),j).catch(()=>{}); }};
+  return { get store(){return store;}, pages,
+    async attach(page,{role='interact',owner=false,delay=40,noDb=false}={}){
+      pages.add(page);
+      await page.exposeFunction('__dbWrite',async(kind,json)=>{ await new Promise(r=>setTimeout(r,delay)); const d=JSON.parse(json); if(kind==='set') store=d; else { if(!store) return 'noexiste'; merge(store,d);} push(); return 'ok'; });
+      await page.exposeFunction('__dbRead',()=>JSON.stringify(store));
+      await page.addInitScript(({role,owner,noDb})=>{
+        let cache=null; const subs=[]; const uid='u'+Math.random().toString(36).slice(2,8);
+        const snap=()=>({id:'actual',exists:!!cache,data:()=>cache?JSON.parse(JSON.stringify(cache)):undefined,metadata:{fromCache:false,hasPendingWrites:false}});
+        window.__dbPush=j=>{cache=JSON.parse(j); subs.forEach(f=>f(snap()));};
+        window.__rol=role;
+        const doc={ onSnapshot(n){subs.push(n); window.__dbRead().then(j=>{cache=JSON.parse(j); n(snap());}); return()=>{};},
+          async set(d){ if(window.__rol==='view') throw {code:'invalid_argument'}; await window.__dbWrite('set',JSON.stringify(d)); },
+          async update(p){ if(window.__rol==='view') throw {code:'invalid_argument'}; const r=await window.__dbWrite('update',JSON.stringify(p)); if(r==='noexiste') throw {code:'invalid_argument'}; } };
+        window.claude={use:async n=>{ await new Promise(r=>setTimeout(r,120)); if(noDb) return null; if(n==='db') return {doc:()=>doc}; if(n==='user') return {id:async()=>uid,can:async()=>role==='view'?false:role==='nose'?null:true,isOwner:async()=>owner}; return null; }};
+      },{role,owner,noDb});
+    } };
+}
+(async()=>{
+  await arranca();
+  const chrome=process.env.CHROME||(fs.existsSync('/usr/bin/google-chrome')?'/usr/bin/google-chrome':undefined);
+  const b=await chromium.launch({executablePath:chrome,args:['--no-sandbox','--autoplay-policy=no-user-gesture-required']});
+  const errs=[]; let reinicio=false;
+  const nueva=async(opt={})=>{ const ctx=await b.newContext({viewport:opt.vp||{width:390,height:844},reducedMotion:opt.reduced?'reduce':'no-preference',locale:opt.locale||'en-US'}); const p=await ctx.newPage(); p.on('console',m=>{ if(m.type()!=='error') return; if(opt.real&&reinicio&&/net::ERR_/.test(m.text())) return; /* cortes esperados mientras el servidor se reinicia */ errs.push((opt.n||'p')+' console: '+m.text()); }); p.on('pageerror',e=>errs.push((opt.n||'p')+' pageerror: '+e.message)); if(opt.rapido!==false) await p.addInitScript(()=>{window.__RAPIDO=true;}); if(opt.sala) await opt.sala.attach(p,opt); if(!opt.real) await ctx.route('**/health',r=>r.fulfill({status:200,contentType:'application/json',body:'{"ok":true,"sync":false}'})); /* como en un alojamiento sin sincronización: un solo dispositivo */ if(!opt.sinIr) await p.goto(opt.url||URL); return p; };
+  const has=(p,a)=>p.$(`[data-act="${a}"]`), w=(p,ms)=>p.waitForTimeout(ms);
+  const txt=async(p,sel)=>{const e=await p.$(sel); return e?(await e.textContent()).trim().replace(/\s+/g,' '):null;};
+  const iguales=async(ps,sel,m)=>{const v=[]; for(const p of ps) v.push(await txt(p,sel)); t(v.every(x=>x!==null&&x===v[0]),'todos ven lo mismo: '+m,v); return v[0];};
+  const noDesborda=async(p,m)=>t(!(await p.evaluate(()=>document.documentElement.scrollWidth>document.documentElement.clientWidth+1)),'sin desbordamiento horizontal: '+m);
+
+  /* ---------- 1. Datos ---------- */
+  sec('1. Datos y plan de estaciones');
+  { const p=await nueva({n:'datos'});
+    const r=await p.evaluate(()=>{ const out={planes:[],campos:[],etiquetas:[],largos:[]};
+      for(let n=1;n<=14;n++){const pl=planPara(n); out.planes.push({n,len:pl.length,ult:pl[pl.length-1],orden:pl.every((id,i)=>i===0||ORDEN.indexOf(pl[i-1])<ORDEN.indexOf(id)),unicos:new Set(pl).size===pl.length});}
+      out.p0=planPara(0).length; out.p20=planPara(20).length;
+      const req=['titulo','corto','ref','donde','cuando','idea','beats','palabra','card','gesto']; out.preg=[]; out.pal=[];
+      for(const id of ORDEN){const s=EST[id]; for(const k of req) if(!s||!s[k]||(typeof s[k]==='string'&&!s[k].trim())) out.campos.push(id+'.'+k);
+        { const c=s.card||{}, pp=c.p||[]; if(!c.t||pp.length!==3||(pp[1].match(/¿/g)||[]).length!==1||!pp[1].trim().endsWith('?')||/\?/.test(pp[0]+pp[2])||!/juntos/.test(pp[2])||!/gracias|[Aa]grad|gratitud/.test(pp[2])||pp.some(x=>x.length<80||x.length>340)) out.preg.push(id+'.card'); }
+        if(!s.palabra||s.palabra.length!==3||s.palabra[0].length>130||!/^https:\/\/www\.conferenciaepiscopal\.es\/biblia\/[a-z0-9-]+\/#cap\d+$/.test(s.palabra[2])) out.pal.push(id);
+        if(!ESCENAS[id]) out.campos.push(id+'.escena'); if(!CAM[id]) out.campos.push(id+'.cam'); if(s.beats.length<4||s.beats.length>5) out.campos.push(id+'.beats#');
+        if((CAM[id]||'').split(';').length!==s.beats.length) out.campos.push(id+'.cam#');
+        const todo=JSON.stringify(s); for(const pal of ['Ignacio','Ubuntu','Francisco','undefined','NaN']) if(todo.includes(pal)) out.etiquetas.push(id+':'+pal);
+        for(const bt of s.beats){ if(bt.length>260) out.largos.push(id); const a=(bt.match(/«/g)||[]).length,c=(bt.match(/»/g)||[]).length; if(a!==c) out.largos.push(id+':comillas'); } }
+      out.prio=[...PRIORIDAD].sort().join()===[...ORDEN].sort().join();
+      return out; });
+    for(const pl of r.planes) t(pl.len===pl.n&&pl.ult==='nacimiento'&&pl.orden&&pl.unicos,`plan para ${pl.n}: ${pl.n} estaciones, en orden y acaba en Belén`,pl);
+    t(r.p0===1&&r.p20===14,'plan acotado entre 1 y 14',[r.p0,r.p20]); t(r.prio,'PRIORIDAD y ORDEN contienen las mismas 14 estaciones');
+    t(r.campos.length===0,'todas las estaciones tienen todos los campos, escena y cámara',r.campos);
+    t(r.etiquetas.length===0,'las estaciones no nombran las fuentes ni contienen "undefined"',r.etiquetas);
+    t(r.largos.length===0,'relatos de longitud razonable y comillas equilibradas',r.largos);
+    t(r.preg.length===0,'cada estación tiene un único card: historia, una sola pregunta y un cierre que agradece y camina «juntos»',r.preg);
+    t(r.pal.length===0,'cada estación tiene un versículo breve con enlace al pasaje en la Biblia de la CEE',r.pal);
+
+    /* ---------- 2. Escenas ---------- */
+    sec('2. Escenas en todos sus tiempos');
+    const e=await p.evaluate(()=>{ const out={malas:[],sinCam:[],vacias:[]}; const host=document.createElement('div'); host.style.cssText='width:800px;position:absolute;left:-9999px'; document.body.appendChild(host);
+      for(const id of Object.keys(ESCENAS)){ const svg=escena(id, id==='final'?nombresCielo(['A','<b>x</b>','C']):''); if(/undefined|NaN|null,/.test(svg)) out.malas.push(id);
+        host.innerHTML='<div class="retablo abierto" style="width:800px">'+svg+'</div>'; const r=host.firstChild; const nb=EST[id]?EST[id].beats.length:1;
+        if(host.querySelectorAll('svg.escena').length!==1||host.querySelector('parsererror')) out.malas.push(id+':svg');
+        if(host.querySelector('svg.escena b')) out.malas.push(id+':inyeccion');
+        for(let bt=1;bt<=nb;bt++){ setBeat(r,bt); const vis=[...host.querySelectorAll('.fig')].filter(f=>{let n=f; while(n&&n!==host){ if(n.classList&&n.classList.contains('ap')&&!n.classList.contains('on')) return false; n=n.parentNode;} return true;}).length; if(EST[id]&&vis===0) out.vacias.push(id+'@'+bt);
+          const cam=host.querySelector('.cam'); if(CAM[id]&&!/translate\(.+\) scale\(/.test(cam.style.transform)) out.sinCam.push(id+'@'+bt);
+          const m=/translate\((-?[\d.]+)px, ?(-?[\d.]+)px\) scale\(([\d.]+)\)/.exec(cam.style.transform||''); if(m){const [,tx,ty,sc]=m.map(Number); if(tx>0.01||ty>0.01||tx<800-800*sc-0.01||ty<500-500*sc-0.01) out.sinCam.push(id+'@'+bt+':fuera');} } }
+      host.remove(); return out; });
+    t(e.malas.length===0,'las 16 escenas generan SVG válido y escapan los nombres',e.malas);
+    t(e.vacias.length===0,'en cada tiempo de cada estación hay personajes visibles',e.vacias);
+    t(e.sinCam.length===0,'la cámara encuadra dentro de la escena en todos los tiempos',e.sinCam);
+
+    /* ---------- 3. Música ---------- */
+    sec('3. Música (render fuera de línea)');
+    const a=await p.evaluate(async()=>{ const out={};
+      for(const modo of ['ambiente','oracion','alegre','final']){ const secs=modo==='final'?72:16, sr=22050, oc=new OfflineAudioContext(2,sr*secs,sr);
+        Mus.ctx=null; Mus.on=true; Mus.boot(oc); Mus.modo=null; Mus.setModo(modo); Mus.next=.1; let err=null; try{Mus.run(secs-1);}catch(x){err=String(x);} const buf=await oc.startRendering(), d=buf.getChannelData(0); let pk=0,sq=0,nan=0; for(let i=0;i<d.length;i++){const v=d[i]; if(v!==v)nan++; const m=Math.abs(v); if(m>pk)pk=m; sq+=v*v;} out[modo]={pk:+pk.toFixed(3),rms:+Math.sqrt(sq/d.length).toFixed(4),nan,err,modoFin:Mus.modo}; }
+      const oc=new OfflineAudioContext(2,22050*14,22050); Mus.ctx=null; Mus.boot(oc); const l=Mus.listo; Mus.listo=()=>true; let err=null; try{Mus.luz(); Mus.veni(0); Mus.veni(1); Mus.elegido(); Mus.tick();}catch(x){err=String(x);} Mus.listo=l;
+      const buf=await oc.startRendering(), d=buf.getChannelData(0); let pk=0; for(let i=0;i<d.length;i++){const m=Math.abs(d[i]); if(m>pk)pk=m;} out.efectos={pk:+pk.toFixed(3),rms:1,nan:0,err};
+      const mel=NP_MEL.reduce((s,x)=>s+x[1],0); out.compases=[mel,NP_BARS.length*6]; Mus.ctx=null; Mus.timer=null; Mus.modo=null; return out; });
+    for(const k of ['ambiente','oracion','alegre','final','efectos']) t(!a[k].err&&a[k].nan===0&&a[k].pk>0.03&&a[k].pk<0.98&&a[k].rms>0.005,`audio "${k}" suena, sin errores ni saturación`,a[k]);
+    t(a.compases[0]===a.compases[1],'«Noche de paz»: la melodía dura exactamente 24 compases',a.compases);
+    t(a.final.modoFin==='ambiente','tras «Noche de paz» vuelve la música ambiente',a.final.modoFin);
+    await p.context().close(); }
+
+  /* ---------- 4. Partidas completas en un solo dispositivo ---------- */
+  async function partidaSolo(nombresJ,modo,vp){
+    const N=nombresJ.length, p=await nueva({n:'solo'+N,vp});
+    await w(p,400); t(!!(await has(p,'crear')),`[${N}] inicio con botón para empezar`);
+    await p.click('[data-act="crear"]');
+    for(const n of nombresJ){ await p.fill('#in-nombre',n); await p.press('#in-nombre','Enter'); }
+    t(!(await p.$('.ritmo')),`[${N}] ya no hay selector de ritmo`);
+    t((await p.$$('.nombres li:not(.vacio)')).length===N,`[${N}] ${N} nombres apuntados`);
+    t((await p.$$('.plan li')).length===N,`[${N}] el plan muestra ${N} estaciones`);
+    await noDesborda(p,`inscripción [${N}]`);
+    await p.click('[data-act="a-umbral"]'); await p.click('[data-act="salir"]');
+    const plan=await p.evaluate(()=>S.plan), guias=[];
+    for(let k=0;k<N;k++){
+      t((await p.$$('.rueda svg.disco text')).length===N-k,`[${N}] ruleta ${k+1}: quedan ${N-k} nombres`);
+      t((await p.$$('.camino .hecha')).length===k,`[${N}] camino: ${k} luces encendidas`);
+      await p.click('[data-act="girar"]'); await p.waitForSelector('[data-act="abrir"]',{timeout:8000});
+      const g=await txt(p,'.elegido .nombre'); guias.push(g);
+      await p.click('[data-act="abrir"]');
+      const st=await p.evaluate(()=>({id:S.plan[S.hechos.length],e:estActual()}));
+      t(st.id===plan[k],`[${N}] estación ${k+1} es ${plan[k]}`,st.id);
+      t((await txt(p,'.cab h2'))===st.e.titulo,`[${N}] título de ${st.id}`);
+      t((await txt(p,'.lugar'))===st.e.donde+' · '+st.e.cuando&&!(await p.$('.ficha')),`[${N}] lugar y momento en una línea, sin ficha rotulada, en ${st.id}`);
+      for(let bt=1;bt<=st.e.beats.length;bt++){ const tx=await txt(p,'.relato-texto'); t(tx===st.e.beats[bt-1].replace(/\s+/g,' '),`[${N}] ${st.id} tiempo ${bt}: texto correcto`,tx&&tx.slice(0,40)); if(k===0&&bt===1) await noDesborda(p,`relato [${N}]`); await p.click('[data-act="beat-next"]'); }
+      t((await txt(p,'.idea'))===st.e.idea,`[${N}] ${st.id}: idea de la estación`); t((await txt(p,'.palabra blockquote'))===st.e.palabra[0],`[${N}] ${st.id}: Palabra de Dios`); t((await p.getAttribute('.palabra a','href'))===st.e.palabra[2]&&(await txt(p,'.palabra a')).includes(st.e.ref),`[${N}] ${st.id}: enlace al pasaje completo`);
+      if(k===0){ await p.click('[data-act="beat-prev"]'); t(!!(await p.$('.relato-texto')),`[${N}] se puede volver de la Palabra al relato`); await p.click('[data-act="beat-next"]'); }
+      await p.click('[data-act="a-oracion"]');
+      t((await p.$$('.tarjeta')).length===1&&!(await has(p,'paso-next')),`[${N}] ${st.id}: un único card, sin pasos`);
+      t((await txt(p,'.tarjeta h3'))===st.e.card.t,`[${N}] ${st.id}: título del card`);
+      const ps=await p.$$eval('.tarjeta p',l=>l.map(x=>x.textContent.trim().replace(/\s+/g,' '))); t(ps.length===3&&ps.every((x,i)=>x===st.e.card.p[i].replace(/\s+/g,' ')),`[${N}] ${st.id}: los tres párrafos aprobados, sin cambios`,ps.map(x=>x.slice(0,30)));
+      t((await p.$$('.tarjeta .pregunta em')).length===1&&(await txt(p,'.tarjeta .pregunta em')).startsWith('¿'),`[${N}] ${st.id}: la pregunta va destacada`);
+      t(!/undefined|NaN|<em>|&lt;/.test(await txt(p,'.tarjeta')),`[${N}] ${st.id}: card sin huecos ni marcas`);
+      if(k===0){ await p.click('[data-act="a-relato"]'); t(!!(await p.$('.palabra blockquote')),`[${N}] del card se puede volver a la Palabra`); await p.click('[data-act="a-oracion"]'); await noDesborda(p,`card [${N}]`); }
+      t((await txt(p,'[data-act="luz"]')).includes(k===N-1?'Llegar a Belén':'Encender la luz de '+g),`[${N}] ${st.id}: botón de cierre correcto`);
+      await p.click('[data-act="luz"]'); await w(p,60);
+    }
+    t([...guias].sort().join('|')===[...nombresJ].sort().join('|'),`[${N}] cada persona guía exactamente una estación`,guias);
+    t(plan[N-1]==='nacimiento',`[${N}] la última estación es el nacimiento`);
+    t((await txt(p,'.final h2'))==='Dios-con-nosotros',`[${N}] llega a la pantalla final`);
+    t((await p.$$('.nombre-estrella')).length===N,`[${N}] ${N} nombres como estrellas`); t((await p.$$('.llevamos li')).length===N,`[${N}] ${N} gestos para llevarse`);
+    await p.fill('#in-palabra','Paz'); await p.press('#in-palabra','Enter'); t((await txt(p,'#palabras'))==='Paz',`[${N}] palabra para el pesebre`);
+    await noDesborda(p,`final [${N}]`);
+    t(await p.evaluate(()=>Mus.modo==='final'&&!!Mus.ctx&&Mus.ctx.state==='running'),`[${N}] suena «Noche de paz» al llegar`);
+    return p;
+  }
+  sec('4. Partidas completas en un dispositivo');
+  (await partidaSolo(['Ana'],'profundo')).context().close();
+  (await partidaSolo(['Ana','Luis'],'breve',{width:360,height:640})).context().close();
+  { const p=await partidaSolo(['Leo','Catalina','Abuela Carmen','Tomás','Inés'],'profundo',{width:1280,height:800});
+    await p.click('[data-act="crear"]'); t(!!(await p.$('#in-nombre'))&&(await p.$$('.nombres li:not(.vacio)')).length===0,'[5] "Empezar otro camino" vuelve a una inscripción vacía'); await p.context().close(); }
+  (await partidaSolo(['Uno','Dos','Tres','Cuatro','Cinco','Seis','Siete','Ocho','Nueve','Diez','Once','Doce','Trece','Catorce'],'breve')).context().close();
+
+  /* ---------- 5. Bordes de la inscripción, seguridad y accesibilidad ---------- */
+  sec('5. Inscripción, seguridad, guardado local');
+  { const p=await nueva({n:'bordes'}); await w(p,300); await p.click('[data-act="crear"]');
+    t(await p.$eval('[data-act="a-umbral"]',b=>b.disabled),'sin nombres no se puede salir');
+    await p.fill('#in-nombre','   '); await p.press('#in-nombre','Enter'); t((await p.$$('.nombres li:not(.vacio)')).length===0,'un nombre vacío no se apunta');
+    for(const n of ['Ana','Ana','<img src=x onerror=window.__xss=1>','"O\'Neil" & <b>']){ await p.fill('#in-nombre',n); await p.press('#in-nombre','Enter'); }
+    const ls=await p.$$eval('.nombres li',l=>l.map(x=>x.textContent.replace(/[×]|\(tú\)/g,'').trim()));
+    t(ls[1]==='Ana 2','nombre repetido recibe sufijo',ls); t(ls[2].startsWith('<img')&&!(await p.$('.nombres img'))&&!(await p.evaluate(()=>window.__xss)),'un nombre con HTML se muestra como texto',ls[2]);
+    await p.click('.nombres li:nth-child(2) .x'); t((await p.$$('.nombres li')).length===3,'se puede quitar un nombre');
+    await p.click('[data-act="a-umbral"]'); await p.click('[data-act="salir"]'); await p.click('[data-act="girar"]'); await p.waitForSelector('[data-act="abrir"]'); await p.click('[data-act="abrir"]');
+    t(!(await p.$('#app img'))&&!(await p.$('#app b:not(.ficha b)'))&&!(await p.evaluate(()=>window.__xss)),'ningún nombre inyecta HTML en ruleta ni relato');
+    await p.click('[data-act="beat-next"]'); const antes=await txt(p,'.relato-texto');
+    await p.keyboard.press('ArrowRight'); t((await txt(p,'.relato-texto'))!==antes,'la flecha derecha avanza el relato');
+    const act=await txt(p,'.relato-texto'); await p.reload(); await w(p,300);
+    t(!!(await has(p,'continuar')),'tras recargar, el inicio ofrece continuar'); await p.click('[data-act="continuar"]'); t((await txt(p,'.relato-texto'))===act,'continúa en el mismo punto del relato');
+    await p.click('[data-act="guia"]'); t(await p.$eval('#guia',d=>d.open),'la guía se abre'); await p.click('[data-act="cerrar-guia"]'); t(!(await p.$eval('#guia',d=>d.open)),'la guía se cierra');
+    await p.click('[data-act="musica"]'); t((await p.getAttribute('#btn-musica','aria-pressed'))==='false'&&!(await p.evaluate(()=>Mus.on)),'el botón apaga la música'); await p.click('[data-act="musica"]'); t(await p.evaluate(()=>Mus.on),'y la vuelve a encender');
+    const sinNombre=await p.$$eval('button, input',l=>l.filter(e=>!(e.textContent.trim()||e.getAttribute('aria-label')||e.placeholder)).length); t(sinNombre===0,'todos los botones y campos tienen nombre accesible',sinNombre);
+    await p.context().close();
+    const q=await nueva({n:'max'}); await w(q,300); await q.click('[data-act="crear"]'); for(let i=1;i<=15;i++){ const d=await q.$eval('#in-nombre',e=>e.disabled); if(d) break; await q.fill('#in-nombre','P'+i); await q.press('#in-nombre','Enter'); }
+    t((await q.$$('.nombres li')).length===14&&await q.$eval('#in-nombre',e=>e.disabled),'máximo 14 caminantes'); await q.context().close();
+    const r=await nueva({n:'reducido',reduced:true}); await w(r,300); await r.click('[data-act="crear"]'); await r.fill('#in-nombre','Ana'); await r.press('#in-nombre','Enter'); await r.click('[data-act="a-umbral"]'); await r.click('[data-act="salir"]'); await r.click('[data-act="girar"]'); await r.waitForSelector('[data-act="abrir"]'); await r.click('[data-act="abrir"]'); await w(r,200);
+    t(await r.$eval('.relato-texto .w',e=>getComputedStyle(e).opacity==='1'),'con movimiento reducido el texto se ve igualmente'); await r.context().close(); }
+
+  /* ---------- 6. Varios dispositivos ---------- */
+  sec('6. Varios dispositivos: todos ven lo que ve quien guía');
+  { const sala=Sala();
+    const A=await nueva({n:'A',sala,owner:true,vp:{width:1280,height:800}}), B=await nueva({n:'B',sala}), C=await nueva({n:'C',sala,role:'view'});
+    await w(A,500); t((await txt(A,'#estado'))==='En vivo','A aparece "En vivo"');
+    await A.click('[data-act="crear"]'); await A.fill('#in-nombre','Leo'); await A.press('#in-nombre','Enter'); await w(A,300);
+    t(!!(await has(B,'entrar')),'B ve que hay un camino en marcha'); await B.click('[data-act="entrar"]'); await C.click('[data-act="entrar"]');
+    await Promise.all([ (async()=>{await B.fill('#in-nombre','Catalina'); await B.press('#in-nombre','Enter');})(), (async()=>{await A.fill('#in-nombre','Abuela Carmen'); await A.press('#in-nombre','Enter');})() ]); await w(A,500);
+    const lim=async p=>(await p.$$eval('.nombres li',l=>l.map(x=>x.textContent.replace(/[×]|\(tú\)/g,'').trim()))).join('|');
+    t((await lim(A))==='Leo|Catalina|Abuela Carmen'||(await lim(A))==='Leo|Abuela Carmen|Catalina','dos altas simultáneas: no se pierde ningún nombre (A)',await lim(A)); t((await lim(A))===(await lim(B))&&(await lim(B))===(await lim(C)),'la lista es idéntica en los tres dispositivos',[await lim(A),await lim(B),await lim(C)]);
+    t(!(await C.$('#f-nombre'))&&(await txt(C,'#estado'))==='Solo ver','el espectador no puede apuntarse y ve "Solo ver"'); t(!(await has(B,'a-umbral'))&&!!(await has(A,'a-umbral')),'solo quien organiza da la salida');
+    t((await B.getAttribute('#btn-musica','aria-pressed'))==='false'&&(await A.getAttribute('#btn-musica','aria-pressed'))==='true','la música arranca solo en el dispositivo de quien organiza');
+    await A.click('[data-act="a-umbral"]'); await w(A,300); await iguales([A,B,C],'.cab h2','umbral');
+    await A.click('[data-act="salir"]'); await w(A,300); await iguales([A,B,C],'#rt','ruleta');
+    const guias=[]; let tardio=null;
+    for(let k=0;k<3;k++){
+      t(!(await has(C,'girar')),'el espectador no puede girar'); await B.click('[data-act="girar"]'); await A.waitForSelector('.elegido .nombre',{timeout:8000}); await w(A,400);
+      const g=await iguales([A,B,C],'.elegido .nombre','elegido '+(k+1)); guias.push(g); const G=g==='Catalina'?B:A, otro=g==='Catalina'?A:B;
+      t(!!(await has(A,'abrir'))&&(g==='Catalina')===!!(await has(B,'abrir'))&&!(await has(C,'abrir')),`abrir: organiza sí, jugador solo si es su turno, espectador no (guía ${g})`);
+      await G.click('[data-act="abrir"]'); await w(A,350); await iguales([A,B,C],'.cab h2','título de estación '+(k+1));
+      if(g!=='Catalina'){ t(!(await has(B,'beat-next'))&&!!(await txt(B,'.sigue')),'quien no guía no tiene botón de avanzar y ve quién marca el ritmo'); const antes=sala.store.beat; await B.evaluate(()=>ACC['beat-next']()); await w(B,150); t(sala.store.beat===antes,'forzar la acción desde otro móvil no cambia nada'); }
+      t(!(await has(C,'beat-next')),'el espectador no avanza');
+      let n=0; while(await has(G,'beat-next')){ await G.click('[data-act="beat-next"]'); await w(A,180); n++; await iguales([A,B,C],'.relato-texto, .idea',`estación ${k+1}, paso ${n}`);
+        const bs=[]; for(const p of [A,B,C]) bs.push(await p.evaluate(()=>[...document.querySelectorAll('#retablo [data-a]')].map(e=>e.classList.contains('on')).join())); t(bs[0]===bs[1]&&bs[1]===bs[2],`la escena está en el mismo tiempo en los tres (paso ${n})`);
+        if(k===0&&n===2){ tardio=await nueva({n:'D',sala}); await w(tardio,500); await tardio.click('[data-act="entrar"]'); await w(tardio,300); t((await txt(tardio,'.relato-texto'))===(await txt(A,'.relato-texto')),'quien entra tarde aparece en el mismo punto del relato'); }
+        if(k===0&&n===1){ await G.reload(); await w(G,600); await G.click('[data-act="entrar"]'); await w(G,300); t(!!(await has(G,'beat-next'))&&(await txt(G,'.relato-texto'))===(await txt(C,'.relato-texto')),'si quien guía recarga, vuelve al mismo punto y conserva el mando'); } }
+      await iguales([A,B,C],'.palabra blockquote','Palabra de Dios'); await G.click('[data-act="a-oracion"]'); await w(A,250);
+      await iguales([A,B,C],'.tarjeta','el card de la estación'); t(!(await has(C,'luz'))&&!(await has(otro,'luz'))===(otro===B),'solo guía u organiza encienden la luz');
+      await G.click('[data-act="luz"]'); await w(A,400);
+    }
+    t([...guias].sort().join('|')==='Abuela Carmen|Catalina|Leo','en red, cada persona guía una vez',guias);
+    await iguales([A,B,C,tardio],'.final h2','pantalla final');
+    await B.fill('#in-palabra','Ternura'); await B.press('#in-palabra','Enter'); await tardio.fill('#in-palabra','Paz'); await tardio.press('#in-palabra','Enter'); await w(A,500);
+    const pal=await iguales([A,B,C,tardio],'#palabras','palabras del pesebre'); t(pal==='TernuraPaz'||pal==='PazTernura','las dos palabras llegan a todos',pal);
+    t(!(await C.$('#f-palabra')),'el espectador no deja palabra'); t(!(await B.$('#app [data-act="crear"]'))&&(await B.$eval('#btn-cero',e=>e.hidden))&&!!(await A.$('#app [data-act="crear"]'))&&!(await A.$eval('#btn-cero',e=>e.hidden)),'solo quien organiza empieza otro camino');
+    { const id0=sala.store.id; await B.evaluate(()=>ACC.crear()); await w(B,200); t(sala.store.id===id0,'un jugador no puede reiniciar la partida de todos ni forzándolo'); await B.click('[data-act="inicio"]'); t(!!(await has(B,'entrar'))&&!(await B.$('#app [data-act="crear"]')),'en el inicio, un jugador solo puede entrar al camino en marcha'); await B.click('[data-act="entrar"]'); await w(B,200); await A.click('[data-act="inicio"]'); t(!!(await A.$('#app [data-act="crear"]'))&&!!(await has(A,'entrar')),'quien organiza puede entrar o empezar uno nuevo'); await A.click('[data-act="entrar"]'); await w(A,200); }
+    await A.click('[data-act="crear"]'); await w(A,400); await iguales([A,B,C,tardio],'.cab h2','nuevo camino: todos vuelven a la inscripción'); t((await B.$$('.nombres li:not(.vacio)')).length===0,'la lista nueva empieza vacía para todos');
+    /* permiso de escritura retirado a mitad de partida */
+    await B.fill('#in-nombre','Bea'); await B.press('#in-nombre','Enter'); await w(B,300); await B.evaluate(()=>{window.__rol='view';}); await B.fill('#in-nombre','Otra'); await B.press('#in-nombre','Enter'); await w(B,400);
+    t((await txt(B,'#estado'))==='Solo ver'&&!(await B.$('#f-nombre')),'si se rechaza una escritura, el dispositivo pasa a "Solo ver" sin romperse');
+    for(const p of [A,B,C,tardio]) await p.context().close();
+    /* sin almacén compartido: la capacidad responde null */
+    const s2=Sala(), X=await nueva({n:'X',sala:s2,noDb:true}); await w(X,500); t((await X.$eval('#estado',e=>e.hidden))&&!!(await has(X,'crear')),'sin almacén compartido funciona en un solo dispositivo'); await X.click('[data-act="crear"]'); await X.fill('#in-nombre','Ana'); await X.press('#in-nombre','Enter'); t((await X.$$('.nombres li')).length===1,'y permite apuntarse'); await X.context().close();
+    /* quien empieza antes de que conecte la red */
+    const s3=Sala(), Y=await nueva({n:'Y',sala:s3,owner:true,sinIr:true}); await Y.goto(URL); await Y.click('[data-act="crear"]'); await Y.fill('#in-nombre','Rápida'); await Y.press('#in-nombre','Enter'); await w(Y,700); t(!!s3.store&&Object.values(s3.store.jug).some(j=>j.n==='Rápida'),'una partida empezada antes de conectar se publica al conectar'); await Y.context().close();
+    /* ruleta a velocidad real y entrada durante el giro */
+    const s4=Sala(), R1=await nueva({n:'R1',sala:s4,owner:true,rapido:false}), R2=await nueva({n:'R2',sala:s4,rapido:false}); await w(R1,500); await R1.click('[data-act="crear"]'); for(const n of ['Uno','Dos','Tres']){await R1.fill('#in-nombre',n); await R1.press('#in-nombre','Enter');} await R1.click('[data-act="a-umbral"]'); await R1.click('[data-act="salir"]'); await w(R1,300);
+    await R1.click('[data-act="girar"]'); await w(R1,1500); await R2.click('[data-act="entrar"]'); await w(R2,300); t((await txt(R2,'#rt'))==='Girando…'&&!(await R2.$('.elegido')),'quien entra durante el giro ve la ruleta girando, no el resultado');
+    await R1.waitForSelector('.elegido .nombre',{timeout:9000}); await R2.waitForSelector('.elegido .nombre',{timeout:9000}); const e1=await txt(R1,'.elegido .nombre'); t(e1===(await txt(R2,'.elegido .nombre')),'la ruleta real se detiene en el mismo nombre en ambos');
+    const ang=await R1.evaluate(()=>{const g=S.giro,n=S.restantes.length,seg=360/n,i=S.restantes.indexOf(g.n);const a=((g.dest%360)+(i+.5)*seg)%360;return Math.min(a,360-a);}); t(ang<360/3/2,'el puntero queda dentro del sector del elegido',ang);
+    await R1.context().close(); await R2.context().close(); }
+
+  /* ---------- 7. Idiomas: español, português (Brasil), italiano ---------- */
+  sec('7. Idiomas: es, pt-BR, it');
+  const ponLang=async(p,l)=>{ for(let i=0;i<3&&(await p.evaluate(()=>idioma()))!==l;i++){ await p.click('#btn-lang'); await w(p,40); } };
+  const cabeOk=async(p,m)=>{ await noDesborda(p,m); const h=await p.$eval('.barra',e=>e.getBoundingClientRect().height); t(h<64,'la cabecera cabe en una línea: '+m,h); const f=await p.$$eval('.barra .der > :not([hidden])',x=>x.filter(e=>e.textContent.trim()||e.id==='estado').map(e=>{const r=e.getBoundingClientRect(); return r.right<=innerWidth+1&&r.left>=0&&r.width>0;}).every(Boolean)); t(f,'todos los botones de la cabecera quedan dentro de la pantalla: '+m); };
+  const PROHIB={
+    pt:['el','los','las','y','con','una','hacia','belén','quién','también','gracias','muy','hoy','niño','dios','ángel','pueblo','camino','estación','usted','vosotros','nosotros','más','aquí','pero','entonces','mientras','noche','hasta','mucho','il','della','che','è','gli','sono','betlemme','tappa'],
+    it:['el','los','las','y','hacia','belén','belém','quién','también','gracias','muy','hoy','niño','dios','deus','você','vocês','não','uma','um','com','pueblo','povo','camino','caminho','estación','estação','más','aquí','entonces','mientras','noche','noite','hasta','até','são','está','muito','mucho','obrigado','então','também']
+  };
+  const fuga=(texto,l,excl=[])=>{ const ex=new Set(excl.join(' ').toLowerCase().match(/\p{L}+/gu)||[]), set=new Set(PROHIB[l]); return [...new Set((texto.toLowerCase().replace(/\bcom[’'](?=\p{L})/gu,' ').match(/\p{L}+/gu)||[]).filter(x=>set.has(x)&&!ex.has(x)))]; };
+  { const p=await nueva({n:'i18n-datos'}); await w(p,300);
+    const r=await p.evaluate(()=>{ const out={claves:[],vars:[],signos:[],datos:[],pal:[],card:[],largos:[],fuentes:[],escenas:[]};
+      const ph=s=>(String(s).match(/\{[a-z]+\}/g)||[]).sort().join();
+      for(const l of ['pt','it']){
+        for(const k in UI.es){ const v=UI[l][k]; if(typeof v!=='string'||!v.trim()) out.claves.push(l+'.'+k); else { if(ph(v)!==ph(UI.es[k])) out.vars.push(l+'.'+k); if(/[¿¡]/.test(v)) out.signos.push(l+'.'+k); if(!(l==='pt'&&k==='g_p5')&&(v.match(/</g)||[]).length!==(UI.es[k].match(/</g)||[]).length) out.vars.push(l+'.'+k+':html'); } }
+        for(const k in UI[l]) if(!(k in UI.es)) out.claves.push(l+'.'+k+':sobra');
+        const D=DATOS[l]; if(Object.keys(D).sort().join()!==[...ORDEN].sort().join()) out.datos.push(l+':ids');
+        for(const id of ORDEN){ const s=D[id], e=DATOS.es[id]; if(!s){out.datos.push(l+'.'+id); continue;}
+          for(const k of ['titulo','corto','ref','donde','cuando','idea','gesto']) if(typeof s[k]!=='string'||!s[k].trim()) out.datos.push(l+'.'+id+'.'+k);
+          if(!Array.isArray(s.beats)||s.beats.length!==e.beats.length) out.datos.push(l+'.'+id+'.beats#');
+          for(const bt of s.beats||[]){ if(bt.length>290) out.largos.push(l+'.'+id+':'+bt.length); if((bt.match(/«/g)||[]).length!==(bt.match(/»/g)||[]).length) out.largos.push(l+'.'+id+':comillas'); }
+          const todo=JSON.stringify(s); if(/[¿¡]/.test(todo)) out.signos.push(l+'.'+id);
+          for(const w of ['Ignacio','Inácio','Ignazio','Ubuntu','Francisco','Francesco','undefined','NaN']) if(todo.includes(w)) out.fuentes.push(l+'.'+id+':'+w);
+          const c=s.card||{}, pp=c.p||[], g=l==='pt'?/[Oo]brigad|[Aa]grade|[Gg]ratid/:/[Gg]razi|[Rr]ingrazi|[Gg]ratitudin/, j=l==='pt'?/juntos/:/insieme/;
+          if(!c.t||pp.length!==3||(pp[1].match(/\{[^{}]+\?\}/g)||[]).length!==1||(pp[1].match(/[{}]/g)||[]).length!==2||/[{}?]/.test(pp[0]+pp[2])||!j.test(pp[2])||!g.test(pp[2])||pp.some(x=>x.length<80||x.length>380)) out.card.push(l+'.'+id);
+          const pa=s.palabra||[]; if(pa.length!==3||!pa[0]||pa[0].length>150||!pa[1]) out.pal.push(l+'.'+id);
+          else if(l==='pt'&&pa[2]!=='') out.pal.push(l+'.'+id+':url'); else if(l==='it'&&!/^https:\/\/www\.bibbiaedu\.it\/CEI2008\/(at|nt)\/[A-Za-z0-9]+\/\d+\/$/.test(pa[2])) out.pal.push(l+'.'+id+':url'); }
+      }
+      const antes=langLocal;
+      for(const l of ['es','pt','it']){ langLocal=l; const todo=[...ORDEN,'hero','final'].map(id=>escena(id)).join(''); const d=document.createElement('div'); d.innerHTML=todo; const tx=d.textContent;
+        for(const k of ['e_nohay','e_lleno','e_censo','e_juan','e_gloria']) if(!tx.includes(UI[l][k])) out.escenas.push(l+':falta '+k);
+        if(l!=='es') for(const k of ['e_nohay','e_lleno','e_juan','e_gloria']) if(UI[l][k]!==UI.es[k]&&tx.includes(UI.es[k])) out.escenas.push(l+':queda '+k);
+        if(/undefined|NaN/.test(todo)) out.escenas.push(l+':undefined'); }
+      langLocal=antes; return out; });
+    t(r.claves.length===0,'los tres idiomas tienen exactamente las mismas claves de interfaz',r.claves);
+    t(r.vars.length===0,'las frases traducidas conservan variables y marcas',r.vars);
+    t(r.signos.length===0,'portugués e italiano sin signos de apertura españoles',r.signos);
+    t(r.datos.length===0,'pt e it: 14 estaciones con todos los campos y los mismos tiempos de relato',r.datos);
+    t(r.card.length===0,'pt e it: un solo card por estación (historia, una pregunta, cierre con gratitud y "juntos")',r.card);
+    t(r.pal.length===0,'pt e it: versículo breve con cita; enlace CEI en italiano, sin enlace en portugués',r.pal);
+    t(r.largos.length===0,'pt e it: relatos de longitud razonable y comillas equilibradas',r.largos);
+    t(r.fuentes.length===0,'pt e it: las estaciones no nombran las fuentes',r.fuentes);
+    t(r.escenas.length===0,'los textos dentro de las escenas cambian con el idioma',r.escenas);
+    await p.context().close(); }
+  async function partidaIdioma(l,locale,vp){
+    const NJ=['Ana','Bia','Caio','Davi','Eva','Fabi','Gabi','Hugo','Iris','Joca','Kiko','Lia','Mel','Nico'], N=NJ.length, p=await nueva({n:'lang-'+l,locale,vp}); await w(p,400);
+    const U=await p.evaluate(l=>UI[l],l), D=await p.evaluate(l=>{const pl=s=>{const d=document.createElement('div'); d.innerHTML=s; return d.textContent.trim().replace(/\s+/g,' ');}; const o={}; for(const id of ORDEN){const s=DATOS[l][id]; o[id]={titulo:pl(s.titulo),corto:pl(s.corto),beats:s.beats.map(pl),pal:pl(s.palabra[0]),url:s.palabra[2],idea:pl(s.idea),ct:pl(s.card.t),cp:s.card.p.map(x=>pl(x.replace(/[{}]/g,''))),q:pl((s.card.p[1].match(/\{([^}]+)\}/)||[])[1]||''),gesto:pl(s.gesto)};} return o;},l);
+    const fugas=[], mira=async m=>{ const tx=await p.evaluate(()=>document.querySelector('header').textContent+' '+document.querySelector('#app').textContent+' '+[...document.querySelectorAll('#app [aria-label],#app [placeholder],header [aria-label]')].map(e=>(e.getAttribute('aria-label')||'')+' '+(e.placeholder||'')).join(' ')); const f=fuga(tx,l,NJ); if(f.length) fugas.push(m+': '+f.join(',')); if(/undefined|NaN|\{[a-z]+\}/.test(tx)) fugas.push(m+': undefined/variable sin sustituir'); };
+    t((await p.evaluate(()=>idioma()))===l,`[${l}] el idioma se detecta del navegador (${locale})`); t((await p.getAttribute('html','lang'))===(l==='pt'?'pt-BR':l),`[${l}] <html lang> correcto`);
+    t((await txt(p,'.home h1'))===U.home_h1.replace(/<[^>]+>/g,''),`[${l}] portada en el idioma`,await txt(p,'.home h1')); t((await txt(p,'#marca-t'))===U.marca&&(await txt(p,'#btn-guia'))===U.guia,`[${l}] cabecera en el idioma`);
+    t((await txt(p,'#btn-lang'))===l.toUpperCase()&&(await p.$eval('#btn-lang',e=>!e.hidden&&e.nextElementSibling.id==='btn-musica'&&e.getAttribute('aria-label').length>6))&&!(await p.$('#app [data-act="lang"]')),`[${l}] el idioma es un botón de la barra superior, junto a la música, y muestra el idioma activo`); await cabeOk(p,`inicio [${l}] a 360 px`);
+    await mira('inicio'); await noDesborda(p,`inicio [${l}]`);
+    await p.click('[data-act="guia"]'); const gt=await txt(p,'#guia-c'); t(gt.startsWith(U.g_h)&&fuga(gt,l).length===0,`[${l}] la guía está en el idioma`,fuga(gt,l)); t(l==='it'?gt.includes('Conferenza Episcopale Italiana'):gt.includes('CNBB'),`[${l}] la guía nombra la Biblia que corresponde`); await p.click('[data-act="cerrar-guia"]');
+    await p.click('[data-act="crear"]'); t((await p.evaluate(()=>S.lang))===l,`[${l}] la partida nace en ese idioma`);
+    for(const n of NJ){ await p.fill('#in-nombre',n); await p.press('#in-nombre','Enter'); }
+    t((await txt(p,'.cab h2'))===U.ins_h,`[${l}] inscripción en el idioma`); await mira('inscripción'); await noDesborda(p,`inscripción [${l}]`);
+    const plan0=await p.evaluate(()=>planPara(14)); t((await p.$$eval('.plan li',x=>x.map(e=>e.textContent.trim()))).join('|')===plan0.map(id=>D[id].corto).join('|'),`[${l}] el plan de estaciones está en el idioma`);
+    await p.click('[data-act="a-umbral"]'); t((await txt(p,'.cab h2'))===U.umb_h&&(await txt(p,'.oracion-inicial'))===U.umb_oracion,`[${l}] umbral y oración inicial en el idioma`); await mira('umbral'); await p.click('[data-act="salir"]');
+    const plan=await p.evaluate(()=>S.plan); let malas=[];
+    for(let k=0;k<N;k++){ const id=plan[k], d=D[id];
+      if(k===0){ t((await txt(p,'#rt'))===U.rt_abre,`[${l}] ruleta en el idioma`); await mira('ruleta'); }
+      await p.click('[data-act="girar"]'); await p.waitForSelector('[data-act="abrir"]',{timeout:8000}); if(k<2) await mira('elegido '+k); await p.click('[data-act="abrir"]');
+      if((await txt(p,'.relato .cab h2'))!==d.titulo) malas.push(id+':titulo');
+      for(let i=0;i<d.beats.length;i++){ if((await txt(p,'.relato-texto'))!==d.beats[i]) malas.push(id+':beat'+(i+1)); if(k<3||k===N-1) await mira(id+' relato '+(i+1)); await p.click('[data-act="beat-next"]'); }
+      if((await txt(p,'.palabra blockquote'))!==d.pal) malas.push(id+':palabra'); if((await txt(p,'.palabra .idea'))!==d.idea) malas.push(id+':idea');
+      const href=await p.$eval('.fuente',e=>{const a=e.querySelector('a'); return a?a.getAttribute('href'):'';}); if(href!==d.url) malas.push(id+':enlace '+href);
+      const ft=await txt(p,'.fuente'); if(l==='pt'&&!/CNBB/.test(ft)) malas.push(id+':fuente CNBB'); if(l==='it'&&!/CEI 2008/.test(ft)) malas.push(id+':fuente CEI');
+      await mira(id+' palabra'); if(k===0||id==='nacimiento') await noDesborda(p,`palabra ${id} [${l}]`);
+      await p.click('[data-act="a-oracion"]');
+      if((await txt(p,'.tarjeta.unica h3'))!==d.ct) malas.push(id+':card título'); const ps=await p.$$eval('.tarjeta.unica p',x=>x.map(e=>e.textContent.trim().replace(/\s+/g,' '))); if(ps.join('|')!==d.cp.join('|')) malas.push(id+':card texto');
+      const em=await p.$$eval('.tarjeta.unica .pregunta em',x=>x.map(e=>e.textContent.trim().replace(/\s+/g,' '))); if(em.length!==1||em[0]!==d.q||!d.q.endsWith('?')) malas.push(id+':pregunta destacada'); if(/[{}]/.test(ps.join(''))) malas.push(id+':llaves visibles');
+      await mira(id+' card'); if(k===0||id==='nacimiento') await noDesborda(p,`card ${id} [${l}]`);
+      await p.click('[data-act="luz"]'); await w(p,60); }
+    t(malas.length===0,`[${l}] las 14 estaciones muestran título, relato, Palabra, enlace y card del idioma`,malas);
+    t((await txt(p,'.final h2'))===U.fin_h&&(await txt(p,'.bendicion'))===U.fin_bend,`[${l}] pantalla final en el idioma`); await mira('final'); await noDesborda(p,`final [${l}]`);
+    t((await p.$$eval('.llevamos li',x=>x.map(e=>e.textContent))).every((x,i)=>x.includes(D[plan[i]].titulo)&&x.includes(D[plan[i]].gesto)),`[${l}] "lo que nos llevamos" en el idioma`);
+    t(fugas.length===0,`[${l}] ninguna pantalla mezcla idiomas ni deja variables sin sustituir`,fugas.slice(0,12));
+    const sinNombre=await p.$$eval('button, input',x=>x.filter(e=>!(e.textContent.trim()||e.getAttribute('aria-label')||e.placeholder)).length); t(sinNombre===0,`[${l}] todos los botones y campos tienen nombre accesible`,sinNombre);
+    return p; }
+  (await partidaIdioma('pt','pt-BR',{width:360,height:640})).context().close();
+  (await partidaIdioma('it','it-IT',{width:360,height:640})).context().close();
+  { /* selector, persistencia y partida guardada */
+    const p=await nueva({n:'selector',locale:'fr-FR'}); await w(p,300);
+    t((await p.evaluate(()=>idioma()))==='es'&&(await p.getAttribute('html','lang'))==='es','con otro idioma de navegador, el juego abre en español');
+    await ponLang(p,'it'); t((await txt(p,'#btn-lang'))==='IT'&&(await txt(p,'#marca-t'))==='Verso Betlemme'&&(await txt(p,'.home h1'))==='Cammino verso Betlemme'&&(await p.getAttribute('html','lang'))==='it'&&(await txt(p,'#btn-musica'))==='Musica','elegir italiano cambia portada y cabecera al momento');
+    await p.reload(); await w(p,300); t((await p.evaluate(()=>idioma()))==='it'&&(await txt(p,'[data-act="crear"]'))==='Inizia il cammino','el idioma elegido se recuerda al recargar');
+    await p.click('#btn-lang'); t((await p.evaluate(()=>idioma()))==='es'&&(await txt(p,'#btn-lang'))==='ES','un toque pasa al idioma siguiente (it → es)'); await p.click('#btn-lang'); t((await txt(p,'#btn-lang'))==='PT'&&(await p.getAttribute('html','lang'))==='pt-BR'&&(await txt(p,'[data-act="crear"]'))==='Começar o caminho','y se puede cambiar a portugués');
+    await p.click('[data-act="crear"]'); await p.fill('#in-nombre','Ana'); await p.press('#in-nombre','Enter'); await p.fill('#in-nombre','Bia'); await p.press('#in-nombre','Enter');
+    t((await p.$eval('#btn-lang',e=>!e.hidden))&&(await txt(p,'.cab h2'))==='Quem caminha hoje?','quien organiza conserva el botón de idioma en la inscripción');
+    await p.fill('#in-nombre','Cai'); await ponLang(p,'es'); t((await txt(p,'.cab h2'))==='¿Quiénes caminan hoy?'&&(await p.evaluate(()=>S.lang))==='es'&&(await p.$$('.nombres li')).length===2,'cambiar de idioma en la inscripción conserva los nombres');
+    await ponLang(p,'it'); await p.click('[data-act="a-umbral"]'); await p.click('[data-act="salir"]'); await p.click('[data-act="girar"]'); await p.waitForSelector('[data-act="abrir"]'); await p.click('[data-act="abrir"]'); await p.click('[data-act="beat-next"]');
+    const act=await txt(p,'.relato-texto'), es1=await p.evaluate(()=>DATOS.es[S.plan[0]].beats[1]); t(act!==es1,'el relato sale en italiano'); await w(p,700); await ponLang(p,'es'); t((await txt(p,'.relato-texto'))===es1&&(await p.evaluate(()=>S.beat))===2&&(await txt(p,'#btn-lang'))==='ES','a mitad del relato, el botón cambia el idioma sin perder el punto'); await ponLang(p,'it'); t((await txt(p,'.relato-texto'))===act,'y vuelve al italiano en el mismo punto');
+    await p.reload(); await w(p,300); await ponLang(p,'es'); t((await txt(p,'[data-act="continuar"]'))==='Continuar el camino guardado','en el inicio manda el idioma del dispositivo'); await p.click('[data-act="continuar"]');
+    t((await txt(p,'.relato-texto'))===act&&(await p.getAttribute('html','lang'))==='it','al continuar, la partida guardada vuelve en su idioma'); await p.context().close(); }
+  { /* varios dispositivos: el idioma es de la partida */
+    const sala=Sala(), A=await nueva({n:'LA',sala,owner:true,locale:'it-IT'}), B=await nueva({n:'LB',sala,locale:'es-ES'}), C=await nueva({n:'LC',sala,role:'view',locale:'pt-BR',vp:{width:360,height:640}});
+    await w(A,500); t((await txt(A,'#estado'))==='In diretta','[red] el anfitrión italiano ve "In diretta"'); await A.click('[data-act="crear"]'); await A.fill('#in-nombre','Leo'); await A.press('#in-nombre','Enter'); await w(A,300);
+    t(sala.store.lang==='it','[red] la partida guarda su idioma',sala.store.lang); t((await txt(B,'[data-act="entrar"]'))==='Entrar en el camino'&&(await txt(C,'[data-act="entrar"]'))==='Entrar no caminho','[red] antes de entrar, cada uno ve la portada en su idioma');
+    await B.click('[data-act="entrar"]'); await C.click('[data-act="entrar"]'); await w(B,200);
+    await iguales([A,B,C],'.cab h2','[red] inscripción en el idioma de la partida'); for(const q of [B,C]){ await noDesborda(q,'[red] inscripción en italiano'); t((await q.$eval('.barra',e=>e.getBoundingClientRect().height))<64,'[red] cabecera italiana en una línea',await q.$eval('.barra',e=>e.getBoundingClientRect().height)); } t((await txt(B,'.cab h2'))==='Chi cammina oggi?'&&(await B.getAttribute('html','lang'))==='it'&&(await txt(C,'#estado'))==='Solo vedere','[red] quien entra adopta el italiano de la partida');
+    t((await A.$eval('#btn-lang',e=>!e.hidden))&&(await B.$eval('#btn-lang',e=>e.hidden))&&(await C.$eval('#btn-lang',e=>e.hidden)),'[red] dentro de la partida, solo quien organiza tiene el botón de idioma'); await cabeOk(A,'[red] anfitrión en vivo, inscripción');
+    await B.evaluate(()=>ACC.lang({dataset:{l:'es'}})); await w(B,200); t(sala.store.lang==='it'&&(await txt(B,'.cab h2'))==='Chi cammina oggi?','[red] un jugador no puede cambiar el idioma de todos ni forzándolo');
+    await B.fill('#in-nombre','Catalina'); await B.press('#in-nombre','Enter'); await w(B,300); await B.fill('#in-nombre','Abu');
+    await ponLang(A,'pt'); await w(A,400); t(sala.store.lang==='pt','[red] el anfitrión cambia a portugués'); await iguales([A,B,C],'.cab h2','[red] todos pasan a portugués');
+    t((await txt(B,'.cab h2'))==='Quem caminha hoje?'&&(await B.$eval('#in-nombre',e=>e.value))==='Abu'&&(await txt(C,'#estado'))==='Só ver'&&(await txt(A,'#estado'))==='Ao vivo','[red] el cambio llega sin perder lo que el otro estaba escribiendo');
+    t((await B.$$('.nombres li')).length===2&&(await A.$$('.nombres li')).length===2,'[red] el cambio de idioma no pierde nombres');
+    await A.click('[data-act="a-umbral"]'); await w(A,250); await A.click('[data-act="salir"]'); await w(A,250); await iguales([A,B,C],'#rt','[red] ruleta en portugués');
+    await A.click('[data-act="girar"]'); await A.waitForSelector('[data-act="abrir"]',{timeout:8000}); await w(A,300); await A.click('[data-act="abrir"]'); await w(A,300);
+    for(const [q,m] of [[B,'390'],[C,'360']]){ await noDesborda(q,'[red] relato en vivo a '+m+' px'); t((await q.$eval('.barra',e=>e.getBoundingClientRect().height))<64,'[red] la cabecera cabe en una línea a '+m+' px',await q.$eval('.barra',e=>e.getBoundingClientRect().height)); }
+    await cabeOk(A,'[red] anfitrión en vivo, relato');
+    const tit=await iguales([A,B,C],'.relato .cab h2','[red] título de la estación'); t(tit===(await A.evaluate(()=>{const d=document.createElement('div'); d.innerHTML=DATOS.pt[S.plan[0]].titulo; return d.textContent.trim();})),'[red] el título es el portugués',tit);
+    while(await has(A,'beat-next')){ await A.click('[data-act="beat-next"]'); await w(A,150); } await iguales([A,B,C],'.palabra blockquote','[red] la Palabra en portugués'); t(!(await B.$('.fuente a')),'[red] en portugués no hay enlace al pasaje');
+    await B.reload(); await w(B,600); t((await txt(B,'[data-act="entrar"]'))==='Entrar en el camino'&&(await B.$eval('#btn-lang',e=>!e.hidden)),'[red] al recargar, la portada vuelve al idioma del dispositivo y ofrece el botón'); await B.click('[data-act="entrar"]'); await w(B,250); t((await txt(B,'.palabra blockquote'))===(await txt(A,'.palabra blockquote')),'[red] y al entrar ve el mismo texto que todos');
+    await w(A,700); await ponLang(A,'it'); await w(A,400); t(sala.store.lang==='it','[red] el anfitrión cambia de idioma a mitad de la estación'); await iguales([A,B,C],'.palabra blockquote','[red] todos pasan al italiano en el mismo punto'); t(!!(await C.$('.fuente a'))&&(await B.$eval('#btn-lang',e=>e.hidden)),'[red] el enlace CEI aparece para todos y el jugador sigue sin botón de idioma');
+    for(const p of [A,B,C]) await p.context().close();
+    const s5=Sala(), E=await nueva({n:'LE',sala:s5,owner:true,locale:'it-IT',vp:{width:360,height:640}}); await w(E,500); await cabeOk(E,'[red] portada en vivo a 360 px'); await E.click('[data-act="crear"]'); for(const n of ['Uno','Due']){await E.fill('#in-nombre',n); await E.press('#in-nombre','Enter');} await cabeOk(E,'[red] anfitrión a 360 px, inscripción');
+    await E.click('[data-act="a-umbral"]'); await E.click('[data-act="salir"]'); await E.click('[data-act="girar"]'); await E.waitForSelector('[data-act="abrir"]'); const lg=await E.evaluate(()=>S.lang); await E.click('#btn-lang'); await w(E,100); t((await E.evaluate(()=>S.lang))===lg||!!(await E.$('.elegido')),'[red] cambiar de idioma justo tras el giro no rompe la ruleta'); await E.click('[data-act="abrir"]'); await w(E,300); await cabeOk(E,'[red] anfitrión a 360 px, relato con progreso'); await E.context().close(); }
+
+  /* ---------- 8. Servidor real: archivos, salas y sincronización ---------- */
+  sec('8. Servidor real (server.js)');
+  { const h=await pide('/health'); let hj={}; try{hj=JSON.parse(h.body);}catch(e){} t(h.status===200&&hj.ok===true&&hj.sync===true,'/health responde y anuncia la sincronización',h.body);
+    const i=await pide('/'), i2=await pide('/index.html'); t(i.status===200&&/text\/html/.test(i.headers['content-type'])&&i.body===i2.body&&i.body.includes('js/app.js'),'la raíz sirve index.html');
+    const refs=[...i.body.matchAll(/(?:src|href)="((?:js|css)\/[^"]+)"/g)].map(m=>m[1]); let malos=[]; for(const r of refs){ const q=await pide('/'+r); if(q.status!==200||!(r.endsWith('.js')?/javascript/:/text\/css/).test(q.headers['content-type'])||q.headers['x-content-type-options']!=='nosniff') malos.push(r); } t(refs.length===9&&malos.length===0,'los 9 archivos que pide la página existen, con su tipo y sin "sniffing"',[refs.length,malos]);
+    const gz=await pide('/js/scenes.js',{headers:{'accept-encoding':'gzip'}}); t(gz.headers['content-encoding']==='gzip'&&Number(gz.headers['content-length'])<20000,'el texto viaja comprimido',gz.headers['content-length']);
+    const et=await pide('/js/app.js'), nm=await pide('/js/app.js',{headers:{'if-none-match':et.headers.etag}}); t(!!et.headers.etag&&nm.status===304,'un archivo sin cambios responde 304');
+    const tr=[]; for(const r of ['/../server.js','/..%2fserver.js','/%2e%2e/package.json','/js/../../server.js','/server.js','/package.json','/.git/config','/nada.html']) { const q=await pide(r); if(q.status!==404&&q.status!==400) tr.push(r+':'+q.status); if(/createServer|"scripts"/.test(q.body)) tr.push(r+':FUGA'); } t(tr.length===0,'no se sirve nada fuera de public/',tr);
+    const J={'content-type':'application/json'}, P=(ruta,body)=>pide(ruta,{method:'POST',headers:J,body});
+    t((await P('/api/sala/t-api','{"op":"update","d":{"a":1}}')).status===409,'update en una sala sin partida → 409');
+    t((await P('/api/sala/t-api','{no json')).status===400&&(await P('/api/sala/t-api','{"op":"borra","d":{}}')).status===400&&(await P('/api/sala/t-api','{"op":"set","d":[1]}')).status===400,'peticiones mal formadas → 400');
+    t((await P('/api/sala/Mala_Sala!','{"op":"set","d":{}}')).status===400&&(await pide('/api/sala/'+'x'.repeat(41)+'/eventos')).status===400,'nombres de sala no válidos → 400');
+    t((await pide('/api/sala/t-api')).status===405&&(await pide('/api/otra')).status===404&&(await pide('/',{method:'DELETE'})).status===405,'métodos y rutas no previstos se rechazan');
+    t((await P('/api/sala/t-api','{"op":"set","d":{"rev":1,"jug":{"a":{"n":"Ana"}},"lista":[1,2]}}')).status===204&&(await P('/api/sala/t-api','{"op":"update","d":{"jug":{"b":{"n":"Bia"}},"lista":[3],"__proto__":{"pwn":1},"constructor":{"prototype":{"pwn":1}}}}')).status===204,'set y update se aceptan');
+    const ev=await new Promise(res=>{ const r=http.get(ORIGEN+'/api/sala/t-api/eventos',q=>{ let buf=''; q.on('data',x=>{ buf+=x; if(buf.includes('data: ')){ r.destroy(); res({tipo:q.headers['content-type'],buf}); } }); }); r.on('error',()=>{}); });
+    let doc={}; try{doc=JSON.parse(ev.buf.split('data: ')[1].split('\n')[0]);}catch(e){} t(/event-stream/.test(ev.tipo)&&doc.exists&&doc.data.jug.a.n==='Ana'&&doc.data.jug.b.n==='Bia'&&doc.data.lista.join()==='3'&&doc.data.rev===1,'el flujo de eventos entrega la partida: los objetos se mezclan y las listas se reemplazan',doc);
+    t(({}).pwn===undefined&&!('pwn' in (doc.data||{}))&&(await pide('/health')).status===200,'un parche con __proto__ no contamina ni tumba el servidor');
+    t((await P('/api/sala/t-api',JSON.stringify({op:'update',d:{x:'y'.repeat(70000)}}))).status===413,'una escritura enorme → 413'); const tras=await new Promise(res=>{ const r=http.get(ORIGEN+'/api/sala/t-api/eventos',q=>{ let buf=''; q.on('data',x=>{ buf+=x; if(buf.includes('data: ')){ r.destroy(); res(buf); } }); }); }); t(tras.includes('"Ana"')&&!tras.includes('yyyy'),'y la partida anterior se conserva'); }
+  { const U=s=>ORIGEN+'/?sala='+s, real=(n,s,extra={})=>nueva({n,real:true,url:U(s),...extra});
+    const A=await real('RA','prueba-1',{vp:{width:1280,height:800}}), B=await real('RB','prueba-1'); await w(A,700);
+    t((await txt(A,'#estado'))==='En vivo'&&(await txt(B,'#estado'))==='En vivo','[real] fuera de Claude, el servidor propio pone el juego "En vivo"');
+    await A.click('[data-act="crear"]'); await A.fill('#in-nombre','Leo'); await A.press('#in-nombre','Enter'); await w(A,400);
+    t(!!(await has(B,'entrar'))&&/1 caminante/.test(await txt(B,'.home .ref')),'[real] el segundo móvil ve el camino en marcha'); await B.click('[data-act="entrar"]');
+    await Promise.all([ (async()=>{await B.fill('#in-nombre','Catalina'); await B.press('#in-nombre','Enter');})(), (async()=>{await A.fill('#in-nombre','Abuela Carmen'); await A.press('#in-nombre','Enter');})() ]); await w(A,600);
+    const lim=async p=>(await p.$$eval('.nombres li',l=>l.map(x=>x.textContent.replace(/[×]|\(tú\)/g,'').trim()))).sort().join('|');
+    t((await lim(A))==='Abuela Carmen|Catalina|Leo'&&(await lim(A))===(await lim(B)),'[real] dos altas simultáneas: no se pierde ningún nombre',[await lim(A),await lim(B)]);
+    t(!!(await has(A,'a-umbral'))&&!(await has(B,'a-umbral'))&&(await A.$eval('#btn-lang',e=>!e.hidden))&&(await B.$eval('#btn-lang',e=>e.hidden)),'[real] quien creó el camino organiza; el otro móvil no');
+    const X=await real('RX','otra-sala'), Z=await nueva({n:'RZ',real:true}); await w(X,700); t(!!(await has(X,'crear'))&&!(await has(X,'entrar'))&&!!(await has(Z,'crear'))&&!(await has(Z,'entrar')),'[real] otra sala (y la sala por defecto) no ven esta partida'); await X.context().close(); await Z.context().close();
+    await A.click('[data-act="a-umbral"]'); await w(A,300); await iguales([A,B],'.cab h2','[real] umbral'); await A.click('[data-act="salir"]'); await w(A,300);
+    const guias=[]; let tardio=null;
+    for(let k=0;k<3;k++){
+      await B.click('[data-act="girar"]'); await A.waitForSelector('.elegido .nombre',{timeout:8000}); await w(A,400);
+      const g=await iguales([A,B],'.elegido .nombre','[real] elegido '+(k+1)); guias.push(g); const G=g==='Catalina'?B:A;
+      t((g==='Catalina')===!!(await has(B,'abrir'))&&!!(await has(A,'abrir')),'[real] abre la puerta quien guía o quien organiza');
+      await G.click('[data-act="abrir"]'); await w(A,350); await iguales([A,B],'.relato .cab h2','[real] título de estación '+(k+1));
+      let n=0; while(await has(G,'beat-next')){ await G.click('[data-act="beat-next"]'); await w(A,220); n++; await iguales([A,B],'.relato-texto, .idea',`[real] estación ${k+1}, paso ${n}`);
+        if(k===0&&n===1){ await G.reload(); await w(G,800); await G.click('[data-act="entrar"]'); await w(G,300); t(!!(await has(G,'beat-next'))&&(await txt(A,'.relato-texto'))===(await txt(B,'.relato-texto')),'[real] quien guía recarga y conserva el mando y el punto'); }
+        if(k===0&&n===2){ tardio=await real('RD','prueba-1'); await w(tardio,700); await tardio.click('[data-act="entrar"]'); await w(tardio,300); t((await txt(tardio,'.relato-texto'))===(await txt(A,'.relato-texto')),'[real] quien entra tarde aparece en el mismo punto'); }
+        if(k===1&&n===1){ /* el servidor se reinicia a mitad de partida (un despliegue nuevo) */
+          const antes=await txt(A,'.relato-texto'); reinicio=true; await para(); await w(A,500); await arranca(); await w(A,3500); reinicio=false;
+          const C2=await real('RC','prueba-1'); await w(C2,900); t(!!(await has(C2,'entrar')),'[real] tras reiniciar el servidor, los móviles conectados le devuelven la partida'); await C2.click('[data-act="entrar"]'); await w(C2,300); t((await txt(C2,'.relato-texto'))===antes&&(await txt(A,'.relato-texto'))===antes&&(await txt(B,'.relato-texto'))===antes,'[real] y nadie pierde el punto del relato'); await C2.context().close(); } }
+      await iguales([A,B],'.palabra blockquote','[real] Palabra de Dios'); await G.click('[data-act="a-oracion"]'); await w(A,250); await iguales([A,B],'.tarjeta','[real] card'); await G.click('[data-act="luz"]'); await w(A,450);
+    }
+    t([...guias].sort().join('|')==='Abuela Carmen|Catalina|Leo','[real] cada persona guía una vez',guias); await iguales([A,B,tardio],'.final h2','[real] pantalla final');
+    await B.fill('#in-palabra','Ternura'); await B.press('#in-palabra','Enter'); await tardio.fill('#in-palabra','Paz'); await tardio.press('#in-palabra','Enter'); await w(A,600); const pal=await iguales([A,B,tardio],'#palabras','[real] palabras del pesebre'); t(pal==='TernuraPaz'||pal==='PazTernura','[real] las palabras llegan a todos',pal);
+    t(!!(await A.$('#app [data-act="crear"]'))&&!(await B.$('#app [data-act="crear"]')),'[real] solo quien organiza empieza otro camino');
+    for(const p of [A,B,tardio]) await p.context().close();
+    /* el archivo único (el que se publica como artefacto de Claude) */
+    execFileSync(process.execPath,[path.join(RAIZ,'scripts','build-single.js')],{stdio:'ignore'}); const unico=fs.readFileSync(path.join(RAIZ,'dist','index.html'),'utf8');
+    t(!/<script src=|href="css\//.test(unico)&&!unico.includes('camino-belen-dispositivo')&&unico.includes('const EST_IT'),'el archivo único lleva todo dentro y no incluye el adaptador de red');
+    const F=await nueva({n:'unico',sinIr:true}); await F.goto('file://'+path.join(RAIZ,'dist','index.html')); await w(F,400); await F.click('[data-act="crear"]'); await F.fill('#in-nombre','Ana'); await F.press('#in-nombre','Enter'); await F.click('[data-act="a-umbral"]'); await F.click('[data-act="salir"]'); await F.click('[data-act="girar"]'); await F.waitForSelector('[data-act="abrir"]'); await F.click('[data-act="abrir"]'); while(await has(F,'beat-next')) await F.click('[data-act="beat-next"]'); await F.click('[data-act="a-oracion"]'); await F.click('[data-act="luz"]');
+    t((await txt(F,'.final h2'))==='Dios-con-nosotros'&&(await F.$eval('#estado',e=>e.hidden)),'el archivo único se juega entero abierto como archivo, en un solo dispositivo'); await F.context().close(); }
+
+  sec('Errores de consola'); t(errs.length===0,'ningún error de consola ni excepción en toda la batería',errs);
+  console.log(`\nRESULTADO: ${ok} comprobaciones correctas, ${ko} fallidas`); if(ko) console.log(fallos.map(f=>' - '+f).join('\n'));
+  await b.close(); await para(); process.exit(ko?1:0);
+})().catch(async e=>{console.error('FAIL',e); await para(); process.exit(2);});
