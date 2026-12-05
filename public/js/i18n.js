@@ -43,7 +43,12 @@ es:{
   g_p3:'Ayuda bajar la luz y encender una vela. Contad con unos 5 a 8 minutos por persona.',
   g_h3:'Música', g_p4:'Si estáis en la misma sala, dejad la música encendida en un solo dispositivo. Por eso solo suena de entrada en el de quien organiza; los demás pueden activarla con el botón «Música».',
   g_h4:'Sobre los textos', g_p5:'El relato animado es una narración libre de los textos bíblicos. El versículo de cada estación está tomado de la Sagrada Biblia, versión oficial de la Conferencia Episcopal Española, y enlaza con el pasaje completo en <a href="https://www.conferenciaepiscopal.es/biblia/" target="_blank" rel="noopener">conferenciaepiscopal.es/biblia</a>. Las invitaciones beben de la contemplación ignaciana, de la sabiduría Ubuntu y de las enseñanzas del papa Francisco.',
-  btn_entendido:'Entendido', btn_cero:'Empezar de cero'
+  btn_entendido:'Entendido', btn_cero:'Empezar de cero',
+  ses_nueva:'Abrir una sesión nueva', ses_tengo:'Tengo un código', ph_codigo:'Código de la sesión', btn_entrar_cod:'Entrar', ses_sesion:'Sesión', ses_otra:'Usar otro código',
+  ses_noexiste:'No hay ninguna sesión con ese código.', ses_cerrada:'Esa sesión ya ha salido y no admite a más personas.', ses_error:'No se pudo conectar. Inténtalo de nuevo.',
+  ses_comparte:'Quien quiera unirse entra en {h} y escribe este código.', btn_copiar_enlace:'Copiar enlace', enlace_ok:'Enlace copiado.',
+  ses_cierra:'Al preparar la salida, la sesión se cierra: ya no podrá entrar nadie más.',
+  g_ses:'Quien abre la sesión recibe un código; los demás lo escriben al entrar. Al preparar la salida, la sesión se cierra a personas nuevas.'
 },
 pt:{
   marca:'Caminho a Belém', musica:'Música', guia:'Guia', vivo:'Ao vivo', solover:'Só ver', aria_inicio:'Caminho a Belém, voltar ao início', w_guia:'guia', idioma:'Idioma',
@@ -84,7 +89,12 @@ pt:{
   g_p3:'Ajuda diminuir a luz e acender uma vela. Contem com 5 a 8 minutos por pessoa.',
   g_h3:'Música', g_p4:'Se estiverem na mesma sala, deixem a música ligada em um só aparelho. Por isso ela só toca de início no de quem organiza; os demais podem ativá-la no botão «Música».',
   g_h4:'Sobre os textos', g_p5:'O relato animado é uma narração livre dos textos bíblicos. O versículo de cada estação aparece em tradução livre, com a citação para ler a passagem completa na Bíblia da CNBB. Os convites bebem da contemplação inaciana, da sabedoria Ubuntu e dos ensinamentos do papa Francisco.',
-  btn_entendido:'Entendi', btn_cero:'Começar do zero'
+  btn_entendido:'Entendi', btn_cero:'Começar do zero',
+  ses_nueva:'Abrir uma nova sessão', ses_tengo:'Tenho um código', ph_codigo:'Código da sessão', btn_entrar_cod:'Entrar', ses_sesion:'Sessão', ses_otra:'Usar outro código',
+  ses_noexiste:'Não há nenhuma sessão com esse código.', ses_cerrada:'Essa sessão já saiu e não aceita mais pessoas.', ses_error:'Não foi possível conectar. Tente de novo.',
+  ses_comparte:'Quem quiser participar entra em {h} e digita este código.', btn_copiar_enlace:'Copiar link', enlace_ok:'Link copiado.',
+  ses_cierra:'Ao preparar a saída, a sessão se fecha: ninguém mais poderá entrar.',
+  g_ses:'Quem abre a sessão recebe um código; os demais o digitam ao entrar. Ao preparar a saída, a sessão se fecha para pessoas novas.'
 },
 it:{
   marca:'Verso Betlemme', musica:'Musica', guia:'Guida', vivo:'In diretta', solover:'Solo vedere', aria_inicio:"Cammino verso Betlemme, torna all'inizio", w_guia:'guida', idioma:'Lingua',
@@ -125,7 +135,12 @@ it:{
   g_p3:'Aiuta abbassare la luce e accendere una candela. Calcolate dai 5 agli 8 minuti a persona.',
   g_h3:'Musica', g_p4:'Se siete nella stessa stanza, lasciate la musica accesa su un solo dispositivo. Per questo all’inizio suona solo su quello di chi organizza; gli altri possono attivarla con il pulsante «Musica».',
   g_h4:'Sui testi', g_p5:'Il racconto animato è una narrazione libera dei testi biblici. Il versetto di ogni tappa è tratto dalla Sacra Bibbia, versione ufficiale della Conferenza Episcopale Italiana (CEI 2008), e rimanda al brano completo su <a href="https://www.bibbiaedu.it/CEI2008/" target="_blank" rel="noopener">bibbiaedu.it</a>. Gli inviti attingono alla contemplazione ignaziana, alla sapienza Ubuntu e agli insegnamenti di papa Francesco.',
-  btn_entendido:'Ho capito', btn_cero:'Ricomincia da zero'
+  btn_entendido:'Ho capito', btn_cero:'Ricomincia da zero',
+  ses_nueva:'Apri una nuova sessione', ses_tengo:'Ho un codice', ph_codigo:'Codice della sessione', btn_entrar_cod:'Entra', ses_sesion:'Sessione', ses_otra:'Usa un altro codice',
+  ses_noexiste:'Non c’è nessuna sessione con questo codice.', ses_cerrada:'Questa sessione è già partita e non accetta altre persone.', ses_error:'Connessione non riuscita. Riprova.',
+  ses_comparte:'Chi vuole unirsi entra in {h} e scrive questo codice.', btn_copiar_enlace:'Copia link', enlace_ok:'Link copiato.',
+  ses_cierra:'Preparando la partenza, la sessione si chiude: non potrà entrare più nessuno.',
+  g_ses:'Chi apre la sessione riceve un codice; gli altri lo scrivono entrando. Preparando la partenza, la sessione si chiude alle persone nuove.'
 }
 };
 function t(k,v){let s=UI[idioma()][k]; if(s===undefined) s=UI.es[k]; if(s===undefined) return k; if(v) for(const x in v) s=s.split('{'+x+'}').join(v[x]); return s;}

@@ -91,6 +91,16 @@ main{display:flex;flex-direction:column;align-items:center;padding:6px 16px 56px
 .nombres li.yo{background:#5a3f86;box-shadow:0 0 0 2px var(--oro)}.nombres li:not(:has(.x)){padding-right:14px}.nombres small{color:var(--oro);font-weight:500}
 .sigue{color:var(--tenue);font-size:.95rem;border:1px dashed rgba(245,236,217,.25);border-radius:999px;padding:9px 16px}
 .vivo{font-size:.74rem;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--salvia);display:inline-flex;align-items:center;gap:6px}.vivo::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--salvia);box-shadow:0 0 8px var(--salvia)}.vivo[hidden],.btn[hidden]{display:none}
+/* sesiones con código */
+.entra-codigo{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;max-width:26rem}
+.home .txt{min-width:0}#in-codigo{width:100%}
+#in-codigo{letter-spacing:.14em;font-variant-numeric:tabular-nums;font-weight:600}#in-codigo::placeholder{letter-spacing:0;font-weight:400}
+.aviso-ses{color:var(--brasa);font-weight:600}
+.enlace{background:none;border:0;padding:6px 0;color:var(--tenue);text-decoration:underline;text-underline-offset:4px;cursor:pointer;font-size:.92rem}
+.sesion{align-items:center;text-align:center;gap:8px}
+.pin{font-family:var(--display);font-weight:500;font-size:clamp(2.6rem,13vw,4.4rem);line-height:1;letter-spacing:.06em;color:var(--oro);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.pin-mini{color:var(--oro);letter-spacing:.06em;font-variant-numeric:tabular-nums}
+.btn.chica{padding:9px 18px;font-size:.9rem}
 .tres{list-style:none;margin:4px 0 0;padding:0;display:grid;gap:10px;counter-reset:t}
 .tres li{counter-increment:t;display:grid;grid-template-columns:auto 1fr;gap:12px;align-items:baseline;color:#ddd6ee;font-size:.98rem}
 .tres li::before{content:counter(t);font-family:var(--display);font-style:italic;font-size:1.5rem;color:var(--oro);width:1em}

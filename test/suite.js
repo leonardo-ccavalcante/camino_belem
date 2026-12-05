@@ -352,41 +352,77 @@ function Sala(){ let store=null; const pages=new Set();
     t((await P('/api/sala/t-api','{"op":"update","d":{"a":1}}')).status===409,'update en una sala sin partida → 409');
     t((await P('/api/sala/t-api','{no json')).status===400&&(await P('/api/sala/t-api','{"op":"borra","d":{}}')).status===400&&(await P('/api/sala/t-api','{"op":"set","d":[1]}')).status===400,'peticiones mal formadas → 400');
     t((await P('/api/sala/Mala_Sala!','{"op":"set","d":{}}')).status===400&&(await pide('/api/sala/'+'x'.repeat(41)+'/eventos')).status===400,'nombres de sala no válidos → 400');
-    t((await pide('/api/sala/t-api')).status===405&&(await pide('/api/otra')).status===404&&(await pide('/',{method:'DELETE'})).status===405,'métodos y rutas no previstos se rechazan');
+    t((await pide('/api/sala')).status===405&&(await pide('/api/sala/t-api',{method:'PUT'})).status===405&&(await pide('/api/otra')).status===404&&(await pide('/',{method:'DELETE'})).status===405,'métodos y rutas no previstos se rechazan');
     t((await P('/api/sala/t-api','{"op":"set","d":{"rev":1,"jug":{"a":{"n":"Ana"}},"lista":[1,2]}}')).status===204&&(await P('/api/sala/t-api','{"op":"update","d":{"jug":{"b":{"n":"Bia"}},"lista":[3],"__proto__":{"pwn":1},"constructor":{"prototype":{"pwn":1}}}}')).status===204,'set y update se aceptan');
     const ev=await new Promise(res=>{ const r=http.get(ORIGEN+'/api/sala/t-api/eventos',q=>{ let buf=''; q.on('data',x=>{ buf+=x; if(buf.includes('data: ')){ r.destroy(); res({tipo:q.headers['content-type'],buf}); } }); }); r.on('error',()=>{}); });
     let doc={}; try{doc=JSON.parse(ev.buf.split('data: ')[1].split('\n')[0]);}catch(e){} t(/event-stream/.test(ev.tipo)&&doc.exists&&doc.data.jug.a.n==='Ana'&&doc.data.jug.b.n==='Bia'&&doc.data.lista.join()==='3'&&doc.data.rev===1,'el flujo de eventos entrega la partida: los objetos se mezclan y las listas se reemplazan',doc);
     t(({}).pwn===undefined&&!('pwn' in (doc.data||{}))&&(await pide('/health')).status===200,'un parche con __proto__ no contamina ni tumba el servidor');
     t((await P('/api/sala/t-api',JSON.stringify({op:'update',d:{x:'y'.repeat(70000)}}))).status===413,'una escritura enorme → 413'); const tras=await new Promise(res=>{ const r=http.get(ORIGEN+'/api/sala/t-api/eventos',q=>{ let buf=''; q.on('data',x=>{ buf+=x; if(buf.includes('data: ')){ r.destroy(); res(buf); } }); }); }); t(tras.includes('"Ana"')&&!tras.includes('yyyy'),'y la partida anterior se conserva'); }
-  { const U=s=>ORIGEN+'/?sala='+s, real=(n,s,extra={})=>nueva({n,real:true,url:U(s),...extra});
-    const A=await real('RA','prueba-1',{vp:{width:1280,height:800}}), B=await real('RB','prueba-1'); await w(A,700);
-    t((await txt(A,'#estado'))==='En vivo'&&(await txt(B,'#estado'))==='En vivo','[real] fuera de Claude, el servidor propio pone el juego "En vivo"');
-    await A.click('[data-act="crear"]'); await A.fill('#in-nombre','Leo'); await A.press('#in-nombre','Enter'); await w(A,400);
-    t(!!(await has(B,'entrar'))&&/1 caminante/.test(await txt(B,'.home .ref')),'[real] el segundo móvil ve el camino en marcha'); await B.click('[data-act="entrar"]');
+  { /* sesiones con código en la API */
+    const J={'content-type':'application/json'}, P=(ruta,o)=>pide(ruta,{method:'POST',headers:J,body:JSON.stringify(o)}), G=async ruta=>{ const q=await pide(ruta); try{ return JSON.parse(q.body); }catch(e){ return {status:q.status}; } };
+    const c1=await pide('/api/sala',{method:'POST'}), c2=await pide('/api/sala',{method:'POST'}); let k1='',k2=''; try{ k1=JSON.parse(c1.body).codigo; k2=JSON.parse(c2.body).codigo; }catch(e){}
+    t(c1.status===201&&/^\d{6}$/.test(k1)&&/^\d{6}$/.test(k2)&&k1!==k2,'abrir sesión devuelve códigos de 6 cifras distintos',[k1,k2]);
+    let i=await G('/api/sala/'+k1+'?u=disp-aaaa'); t(i.existe===false&&i.cerrada===false&&i.miembro===false,'un código recién abierto aún no tiene partida',i);
+    i=await G('/api/sala/000001'); t(i.existe===false,'un código que nadie abrió no existe',i);
+    t((await P('/api/sala/'+k1,{op:'set',u:'disp-aaaa',d:{rev:1,cerrada:false,disp:{'disp-aaaa':{t:1}},jug:{}}})).status===204&&(await P('/api/sala/'+k1,{op:'update',u:'disp-bbbb',d:{disp:{'disp-bbbb':{t:2}}}})).status===204,'con la sesión abierta, otro dispositivo entra');
+    t((await P('/api/sala/'+k1,{op:'update',u:'disp-aaaa',d:{cerrada:true}})).status===204,'quien organiza cierra la sesión');
+    i=await G('/api/sala/'+k1+'?u=disp-bbbb'); const i2=await G('/api/sala/'+k1+'?u=disp-cccc'), i3=await G('/api/sala/'+k1);
+    t(i.existe&&i.cerrada&&i.miembro&&i2.cerrada&&!i2.miembro&&!i3.miembro,'el servidor distingue quién estaba dentro',[i,i2,i3]);
+    const st=async ruta=>new Promise(res=>{ const r=http.get(ORIGEN+ruta,q=>{ res(q.statusCode); r.destroy(); }); r.on('error',()=>res(0)); });
+    t((await st('/api/sala/'+k1+'/eventos?u=disp-cccc'))===403&&(await st('/api/sala/'+k1+'/eventos'))===403&&(await st('/api/sala/'+k1+'/eventos?u=disp-bbbb'))===200,'sesión cerrada: solo escucha quien estaba dentro');
+    const ints=[]; for(const u of ['disp-cccc','','__proto__','constructor','toString','hasOwnProperty','disp','x','a'.repeat(41),'disp-aaaa ','DISP-AAAA']) ints.push((await P('/api/sala/'+k1,{op:'update',u,d:{intruso:1}})).status); ints.push((await P('/api/sala/'+k1,{op:'set',u:'disp-cccc',d:{rev:9,disp:{'disp-cccc':{t:1}}}})).status); ints.push((await P('/api/sala/'+k1,{op:'update',d:{disp:{'disp-cccc':{t:1}},cerrada:false}})).status);
+    i=await G('/api/sala/'+k1+'?u=disp-cccc'); t(ints.every(x=>x===403)&&i.cerrada&&!i.miembro,'sesión cerrada: nadie de fuera escribe, se cuela ni la reabre',ints);
+    t((await P('/api/sala/'+k1,{op:'update',u:'disp-bbbb',d:{beat:2}})).status===204&&(await P('/api/sala/'+k1,{op:'update',u:'disp-aaaa',d:{cerrada:false}})).status===204&&(await P('/api/sala/'+k1,{op:'update',u:'disp-cccc',d:{disp:{'disp-cccc':{t:3}}}})).status===204,'quien estaba dentro sigue escribiendo; al reabrir, vuelve a entrar gente nueva'); }
+  { const real=(n,extra={})=>nueva({n,real:true,url:ORIGEN+'/',...extra}), cod=async(p,c)=>{ await p.fill('#in-codigo',c); await p.press('#in-codigo','Enter'); await w(p,600); }, info=async c=>{ try{ return JSON.parse((await pide('/api/sala/'+c)).body); }catch(e){ return {}; } };
+    const CERRADA='Esa sesión ya ha salido y no admite a más personas.';
+    const A=await real('RA',{vp:{width:1280,height:800}}), B=await real('RB'), C=await real('RC',{vp:{width:360,height:640}}); await w(A,700);
+    t((await txt(A,'[data-act="crear"]'))==='Abrir una sesión nueva'&&!!(await A.$('#f-codigo'))&&!(await has(A,'entrar'))&&(await A.$eval('#estado',e=>e.hidden)),'[sesión] la portada ofrece abrir una sesión nueva o escribir un código'); await noDesborda(C,'[sesión] portada con el campo del código a 360 px');
+    await A.click('[data-act="crear"]'); await A.waitForSelector('.pin'); const codigo=(await txt(A,'.pin')).replace(/\s/g,'');
+    t(/^\d{6}$/.test(codigo)&&A.url().endsWith('?sala='+codigo)&&(await txt(A,'#estado'))==='En vivo','[sesión] quien abre recibe un código de 6 cifras y queda "En vivo"',codigo);
+    await A.fill('#in-nombre','Leo'); await A.press('#in-nombre','Enter'); await w(A,300);
+    await cod(B,codigo==='999999'?'111111':'999999'); t((await txt(B,'.aviso-ses'))==='No hay ninguna sesión con ese código.'&&!(await B.$('.pin'))&&!B.url().includes('sala='),'[sesión] un código que no existe avisa y no entra',await txt(B,'.aviso-ses'));
+    await cod(B,' '+codigo.slice(0,3)+' '+codigo.slice(3)+' '); t((await txt(B,'.cab h2'))==='¿Quiénes caminan hoy?'&&((await txt(B,'.pin'))||'').replace(/\s/g,'')===codigo&&B.url().endsWith('?sala='+codigo)&&(await txt(B,'#estado'))==='En vivo','[sesión] con el código (aunque lleve espacios) se entra en la sesión');
+    await C.goto(ORIGEN+'/?sala='+codigo); await w(C,700); t(!!(await has(C,'entrar'))&&/Sesión/.test(await txt(C,'.home .ref'))&&/1 caminante/.test(await txt(C,'.home .ref')),'[sesión] el enlace con el código lleva a la portada de esa sesión',await txt(C,'.home .ref')); await C.click('[data-act="entrar"]'); await w(C,300); await noDesborda(C,'[sesión] inscripción con el código a 360 px');
     await Promise.all([ (async()=>{await B.fill('#in-nombre','Catalina'); await B.press('#in-nombre','Enter');})(), (async()=>{await A.fill('#in-nombre','Abuela Carmen'); await A.press('#in-nombre','Enter');})() ]); await w(A,600);
     const lim=async p=>(await p.$$eval('.nombres li',l=>l.map(x=>x.textContent.replace(/[×]|\(tú\)/g,'').trim()))).sort().join('|');
-    t((await lim(A))==='Abuela Carmen|Catalina|Leo'&&(await lim(A))===(await lim(B)),'[real] dos altas simultáneas: no se pierde ningún nombre',[await lim(A),await lim(B)]);
-    t(!!(await has(A,'a-umbral'))&&!(await has(B,'a-umbral'))&&(await A.$eval('#btn-lang',e=>!e.hidden))&&(await B.$eval('#btn-lang',e=>e.hidden)),'[real] quien creó el camino organiza; el otro móvil no');
-    const X=await real('RX','otra-sala'), Z=await nueva({n:'RZ',real:true}); await w(X,700); t(!!(await has(X,'crear'))&&!(await has(X,'entrar'))&&!!(await has(Z,'crear'))&&!(await has(Z,'entrar')),'[real] otra sala (y la sala por defecto) no ven esta partida'); await X.context().close(); await Z.context().close();
-    await A.click('[data-act="a-umbral"]'); await w(A,300); await iguales([A,B],'.cab h2','[real] umbral'); await A.click('[data-act="salir"]'); await w(A,300);
-    const guias=[]; let tardio=null;
+    t((await lim(A))==='Abuela Carmen|Catalina|Leo'&&(await lim(A))===(await lim(B))&&(await lim(B))===(await lim(C)),'[real] dos altas simultáneas: no se pierde ningún nombre',[await lim(A),await lim(B),await lim(C)]);
+    const nota=p=>p.$$eval('#app .ref',x=>x.some(e=>/la sesión se cierra/.test(e.textContent)));
+    t(!!(await has(A,'a-umbral'))&&!(await has(B,'a-umbral'))&&(await A.$eval('#btn-lang',e=>!e.hidden))&&(await B.$eval('#btn-lang',e=>e.hidden))&&(await nota(A))&&!(await nota(B)),'[real] quien abrió la sesión organiza (y ve que la salida cierra la sesión); el otro móvil no');
+    const X=await real('RX'); await w(X,500); await X.click('[data-act="crear"]'); await X.waitForSelector('.pin'); const cod2=(await txt(X,'.pin')).replace(/\s/g,''); t(cod2!==codigo&&(await X.$$('.nombres li:not(.vacio)')).length===0,'[sesión] otra sesión tiene otro código y no ve esta partida',[codigo,cod2]); await X.context().close();
+    /* preparar la salida cierra la sesión */
+    await A.click('[data-act="a-umbral"]'); await w(A,400); await iguales([A,B,C],'.cab h2','[real] umbral'); let inf=await info(codigo); t(inf.existe&&inf.cerrada&&!inf.miembro,'[sesión] al preparar la salida, la sesión queda cerrada en el servidor',inf);
+    const N=await real('RN'); await w(N,500); await cod(N,codigo); t((await txt(N,'.aviso-ses'))===CERRADA&&!N.url().includes('sala=')&&!(await N.$('.pin'))&&!!(await has(N,'crear')),'[sesión] cerrada: una persona nueva con el código no entra',await txt(N,'.aviso-ses'));
+    await N.goto(ORIGEN+'/?sala='+codigo); await w(N,700); t((await txt(N,'.aviso-ses'))===CERRADA&&!N.url().includes('sala=')&&!(await has(N,'entrar')),'[sesión] cerrada: tampoco con el enlace');
+    await B.reload(); await w(B,700); t(!!(await has(B,'entrar')),'[sesión] cerrada: quien ya estaba dentro puede recargar y volver'); await B.click('[data-act="entrar"]'); await w(B,300); t((await txt(B,'.cab h2'))===(await txt(A,'.cab h2')),'[sesión] y vuelve a la misma pantalla que todos');
+    /* volver a los nombres la reabre; entra N y se vuelve a cerrar */
+    await A.click('[data-act="a-nombres"]'); await w(A,400); inf=await info(codigo); await cod(N,codigo); t(!inf.cerrada&&(await txt(N,'.cab h2'))==='¿Quiénes caminan hoy?','[sesión] al volver a los nombres se reabre y entra quien faltaba',inf);
+    await A.click('[data-act="a-umbral"]'); await w(A,400); await iguales([A,B,C,N],'.cab h2','[real] umbral con el cuarto móvil dentro'); await A.click('[data-act="salir"]'); await w(A,300);
+    const guias=[];
     for(let k=0;k<3;k++){
       await B.click('[data-act="girar"]'); await A.waitForSelector('.elegido .nombre',{timeout:8000}); await w(A,400);
-      const g=await iguales([A,B],'.elegido .nombre','[real] elegido '+(k+1)); guias.push(g); const G=g==='Catalina'?B:A;
-      t((g==='Catalina')===!!(await has(B,'abrir'))&&!!(await has(A,'abrir')),'[real] abre la puerta quien guía o quien organiza');
-      await G.click('[data-act="abrir"]'); await w(A,350); await iguales([A,B],'.relato .cab h2','[real] título de estación '+(k+1));
-      let n=0; while(await has(G,'beat-next')){ await G.click('[data-act="beat-next"]'); await w(A,220); n++; await iguales([A,B],'.relato-texto, .idea',`[real] estación ${k+1}, paso ${n}`);
+      const g=await iguales([A,B,C,N],'.elegido .nombre','[real] elegido '+(k+1)); guias.push(g); const G=g==='Catalina'?B:A;
+      t((g==='Catalina')===!!(await has(B,'abrir'))&&!!(await has(A,'abrir'))&&!(await has(C,'abrir')),'[real] abre la puerta quien guía o quien organiza');
+      await G.click('[data-act="abrir"]'); await w(A,350); await iguales([A,B,C,N],'.relato .cab h2','[real] título de estación '+(k+1));
+      let n=0; while(await has(G,'beat-next')){ await G.click('[data-act="beat-next"]'); await w(A,220); n++; await iguales([A,B,C,N],'.relato-texto, .idea',`[real] estación ${k+1}, paso ${n}`);
         if(k===0&&n===1){ await G.reload(); await w(G,800); await G.click('[data-act="entrar"]'); await w(G,300); t(!!(await has(G,'beat-next'))&&(await txt(A,'.relato-texto'))===(await txt(B,'.relato-texto')),'[real] quien guía recarga y conserva el mando y el punto'); }
-        if(k===0&&n===2){ tardio=await real('RD','prueba-1'); await w(tardio,700); await tardio.click('[data-act="entrar"]'); await w(tardio,300); t((await txt(tardio,'.relato-texto'))===(await txt(A,'.relato-texto')),'[real] quien entra tarde aparece en el mismo punto'); }
+        if(k===0&&n===2){ const T=await real('RT'); await w(T,500); await cod(T,codigo); t((await txt(T,'.aviso-ses'))===CERRADA&&!(await T.$('.relato-texto')),'[sesión] a mitad del camino, quien llega tarde con el código ya no entra'); await T.context().close(); }
         if(k===1&&n===1){ /* el servidor se reinicia a mitad de partida (un despliegue nuevo) */
           const antes=await txt(A,'.relato-texto'); reinicio=true; await para(); await w(A,500); await arranca(); await w(A,3500); reinicio=false;
-          const C2=await real('RC','prueba-1'); await w(C2,900); t(!!(await has(C2,'entrar')),'[real] tras reiniciar el servidor, los móviles conectados le devuelven la partida'); await C2.click('[data-act="entrar"]'); await w(C2,300); t((await txt(C2,'.relato-texto'))===antes&&(await txt(A,'.relato-texto'))===antes&&(await txt(B,'.relato-texto'))===antes,'[real] y nadie pierde el punto del relato'); await C2.context().close(); } }
-      await iguales([A,B],'.palabra blockquote','[real] Palabra de Dios'); await G.click('[data-act="a-oracion"]'); await w(A,250); await iguales([A,B],'.tarjeta','[real] card'); await G.click('[data-act="luz"]'); await w(A,450);
+          inf=await info(codigo); t(inf.existe&&inf.cerrada,'[real] tras reiniciar el servidor, los móviles conectados le devuelven la partida, que sigue cerrada',inf);
+          await C.reload(); await w(C,800); await C.click('[data-act="entrar"]'); await w(C,300); t((await txt(C,'.relato-texto'))===antes&&(await txt(A,'.relato-texto'))===antes&&(await txt(B,'.relato-texto'))===antes,'[real] y nadie pierde el punto del relato, tampoco quien recarga'); } }
+      await iguales([A,B,C,N],'.palabra blockquote','[real] Palabra de Dios'); await G.click('[data-act="a-oracion"]'); await w(A,250); await iguales([A,B,C,N],'.tarjeta','[real] card'); await G.click('[data-act="luz"]'); await w(A,450);
     }
-    t([...guias].sort().join('|')==='Abuela Carmen|Catalina|Leo','[real] cada persona guía una vez',guias); await iguales([A,B,tardio],'.final h2','[real] pantalla final');
-    await B.fill('#in-palabra','Ternura'); await B.press('#in-palabra','Enter'); await tardio.fill('#in-palabra','Paz'); await tardio.press('#in-palabra','Enter'); await w(A,600); const pal=await iguales([A,B,tardio],'#palabras','[real] palabras del pesebre'); t(pal==='TernuraPaz'||pal==='PazTernura','[real] las palabras llegan a todos',pal);
+    t([...guias].sort().join('|')==='Abuela Carmen|Catalina|Leo','[real] cada persona guía una vez',guias); await iguales([A,B,C,N],'.final h2','[real] pantalla final');
+    await B.fill('#in-palabra','Ternura'); await B.press('#in-palabra','Enter'); await N.fill('#in-palabra','Paz'); await N.press('#in-palabra','Enter'); await w(A,600); const pal=await iguales([A,B,C,N],'#palabras','[real] palabras del pesebre'); t(pal==='TernuraPaz'||pal==='PazTernura','[real] las palabras llegan a todos',pal);
     t(!!(await A.$('#app [data-act="crear"]'))&&!(await B.$('#app [data-act="crear"]')),'[real] solo quien organiza empieza otro camino');
-    for(const p of [A,B,tardio]) await p.context().close();
+    /* otro camino en la misma sesión: mismo código, abierta de nuevo, y los de antes siguen dentro */
+    await A.click('#app [data-act="crear"]'); await w(A,500); await iguales([A,B,C,N],'.cab h2','[sesión] otro camino: todos vuelven a la inscripción'); inf=await info(codigo);
+    t(((await txt(B,'.pin'))||'').replace(/\s/g,'')===codigo&&inf.existe&&!inf.cerrada&&(await B.$$('.nombres li:not(.vacio)')).length===0,'[sesión] el código es el mismo, la lista empieza vacía y la sesión vuelve a estar abierta',inf);
+    await A.fill('#in-nombre','Leo'); await A.press('#in-nombre','Enter'); await w(A,300); await A.click('[data-act="a-umbral"]'); await w(A,500);
+    t((await txt(B,'.cab h2'))==='Antes de salir'&&(await txt(C,'.cab h2'))==='Antes de salir'&&(await txt(N,'.cab h2'))==='Antes de salir'&&!(await B.$('.aviso-ses')),'[sesión] al cerrar de nuevo, quienes ya estaban en la sesión siguen dentro');
+    await B.click('[data-act="inicio"]'); t(!!(await has(B,'salir-sesion')),'[sesión] desde la portada se puede dejar la sesión'); await B.click('[data-act="salir-sesion"]'); await w(B,200); t(!!(await B.$('#f-codigo'))&&!B.url().includes('sala=')&&(await B.$eval('#estado',e=>e.hidden)),'[sesión] "Usar otro código" vuelve a la portada sin sesión');
+    await cod(B,codigo); t((await txt(B,'.cab h2'))==='Antes de salir','[sesión] y quien ya estaba dentro puede volver con el código aunque esté cerrada');
+    for(const p of [A,B,C,N]) await p.context().close();
     /* el archivo único (el que se publica como artefacto de Claude) */
     execFileSync(process.execPath,[path.join(RAIZ,'scripts','build-single.js')],{stdio:'ignore'}); const unico=fs.readFileSync(path.join(RAIZ,'dist','index.html'),'utf8');
     t(!/<script src=|href="css\//.test(unico)&&!unico.includes('camino-belen-dispositivo')&&unico.includes('const EST_IT'),'el archivo único lleva todo dentro y no incluye el adaptador de red');

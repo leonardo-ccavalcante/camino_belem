@@ -27,25 +27,27 @@ O servidor lê a porta da variável `PORT`, que o Railway define sozinho.
 
 Use **uma única réplica**: as partidas ficam na memória do processo, então duas réplicas não enxergariam a mesma partida.
 
-## Salas
+## Sessões com código
 
-Cada sala é uma partida independente, escolhida pelo endereço:
+Funciona como o Kahoot:
 
-| Endereço | Sala |
-| --- | --- |
-| `https://seu-app.up.railway.app/` | `principal` |
-| `https://seu-app.up.railway.app/?sala=familia` | `familia` |
+1. Quem organiza toca em **Abrir una sesión nueva** e recebe um código de 6 dígitos.
+2. Os demais abrem o mesmo endereço, digitam o código em **Tengo un código** e escrevem o nome. Também dá para compartilhar o link direto (`https://seu-app.up.railway.app/?sala=482913`).
+3. Ao tocar em **Preparar la salida**, quem organiza **fecha a sessão**: ninguém novo entra mais, nem com o código nem com o link. Quem já estava dentro pode recarregar a página e voltar.
+4. Se quem organiza voltar aos nomes, a sessão reabre. Ao terminar, **Empezar otro camino** começa outra partida com o mesmo código e as mesmas pessoas.
 
-Compartilhe com o grupo o endereço completo, com o `?sala=`. Quem tiver o endereço de uma sala pode entrar e participar; não há senha.
-Nomes de sala aceitam letras minúsculas, números e hífen (até 40 caracteres).
+Cada sessão é independente: várias famílias ou grupos podem usar o mesmo endereço ao mesmo tempo, cada um com o seu código.
 
 ## Como a sincronização funciona
 
-- O servidor guarda cada partida **em memória**; não há banco de dados.
-- Os celulares recebem as mudanças por *Server-Sent Events* (`GET /api/sala/:id/eventos`) e escrevem com `POST /api/sala/:id`.
+- O servidor guarda cada sessão **em memória**; não há banco de dados.
+- `POST /api/sala` abre uma sessão e devolve o código. `GET /api/sala/:codigo` diz se ela existe e se está fechada.
+- Os celulares recebem as mudanças por *Server-Sent Events* (`GET /api/sala/:codigo/eventos`) e escrevem com `POST /api/sala/:codigo`.
+- O fechamento vale no servidor: numa sessão fechada, só escutam e escrevem os aparelhos que já estavam dentro (a lista fica na própria partida, em `disp`).
 - Se o servidor reiniciar (um novo deploy, por exemplo), o primeiro celular que reconectar devolve a partida ao servidor. Se ninguém estiver conectado nesse momento, a partida se perde.
-- Uma sala sem ninguém conectado é apagada depois de 24 horas.
-- Quem cria o caminho é quem organiza: é a única pessoa que dá a saída, troca o idioma e recomeça. Isso fica gravado no navegador dela.
+- Uma sessão sem ninguém conectado é apagada depois de 24 horas (10 minutos se nunca chegou a ter partida).
+- Quem abre a sessão é quem organiza: é a única pessoa que dá a saída, troca o idioma e recomeça. Isso fica gravado no navegador dela.
+- Não há contas nem senha: o código é a chave de entrada enquanto a sessão está aberta.
 
 ## Estrutura
 
@@ -75,7 +77,7 @@ Os arquivos em `public/js` são scripts clássicos carregados em ordem; não há
 Os testes abrem o jogo em um Chrome real, contra o `server.js` de verdade.
 
 - **`test/suite.js`** percorre partidas completas e confere cada regra: dados, cenas, áudio, partidas de 1 a 14 pessoas, vários aparelhos, permissões, os três idiomas e a sincronização pelo servidor (incluindo um reinício no meio da partida).
-- **`test/estres.js`** é força bruta: 400 escritas simultâneas, 150 aparelhos na mesma sala, 1.500 requisições aleatórias e HTTP malformado contra o servidor; depois, "macacos" clicando ao acaso em quatro aparelhos ao mesmo tempo, com recargas, nomes hostis, ações forçadas e um reinício do servidor. A cada rodada confere que não há erros, que todos veem a mesma partida e que nada sai da tela.
+- **`test/estres.js`** é força bruta: 400 escritas simultâneas, 150 aparelhos na mesma sessão, 1.500 requisições aleatórias, HTTP malformado e 300 tentativas de entrar numa sessão fechada contra o servidor; depois, "macacos" clicando ao acaso em quatro aparelhos ao mesmo tempo, com recargas, nomes hostis, ações forçadas e um reinício do servidor. A cada rodada confere que não há erros, que todos veem a mesma partida e que nada sai da tela.
 
 ```bash
 npm i --no-save playwright
@@ -93,7 +95,7 @@ Variáveis opcionais: `CHROME` (caminho de um Chrome já instalado), `PW` (camin
 npm run build:single                  # gera dist/index.html
 ```
 
-Esse arquivo funciona aberto direto no navegador (em um só aparelho) e é o que se publica como artefato do Claude, onde a sincronização usa o armazenamento do próprio artefato.
+Esse arquivo funciona aberto direto no navegador (em um só aparelho) e é o que se publica como artefato do Claude, onde a sincronização usa o armazenamento do próprio artefato. No artefato não há códigos de sessão: cada artefato é uma única partida compartilhada.
 
 ## Textos bíblicos
 

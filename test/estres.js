@@ -14,7 +14,7 @@ function Servidor(puerto,env={}){ const origen='http://127.0.0.1:'+puerto; let p
   const pide=(ruta,opt={})=>new Promise(res=>{ let r; try{ r=http.request(origen+ruta,{method:opt.method||'GET',headers:opt.headers||{},agent:opt.agente===false?undefined:agente},q=>{ const c=[]; q.on('data',x=>c.push(x)); q.on('end',()=>res({status:q.statusCode,headers:q.headers,body:Buffer.concat(c).toString('utf8')})); }); }catch(e){ return res({status:-1,body:String(e.message)}); } r.on('error',e=>res({status:0,body:String(e.message)})); if(opt.body!==undefined) r.write(opt.body); r.end(); });
   const arranca=async()=>{ proc=spawn(process.execPath,[path.join(RAIZ,'server.js')],{env:{...process.env,PORT:String(puerto),...env},stdio:'ignore'}); const p=proc; p.on('exit',c=>{ if(proc===p){ salidas++; proc=null; } }); for(let i=0;i<60;i++){ if((await pide('/health',{agente:false})).status===200) return; await duerme(100); } throw new Error('el servidor no arranca'); };
   const para=async()=>{ if(!proc) return; const p=proc; proc=null; await new Promise(r=>{ p.on('exit',r); p.kill('SIGTERM'); }); };
-  const foto=sala=>new Promise(res=>{ const r=http.get(origen+'/api/sala/'+sala+'/eventos',q=>{ let buf=''; q.on('data',x=>{ buf+=x; const m=/data: (.*)\n/.exec(buf); if(m){ r.destroy(); try{res(JSON.parse(m[1]));}catch(e){res(null);} } }); }); r.on('error',()=>res(null)); });
+  const foto=sala=>new Promise(res=>{ const r=http.get(origen+'/api/sala/'+sala+'/eventos',q=>{ if(q.statusCode!==200){ r.destroy(); return res(null); } let buf=''; q.on('data',x=>{ buf+=x; const m=/data: (.*)\n/.exec(buf); if(m){ r.destroy(); try{res(JSON.parse(m[1]));}catch(e){res(null);} } }); }); r.on('error',()=>res(null)); });
   return {origen,pide,arranca,para,foto,get caidas(){return salidas;},get vivo(){return !!proc;}};
 }
 const J={'content-type':'application/json'};
@@ -22,7 +22,7 @@ const J={'content-type':'application/json'};
 (async()=>{
   /* ================= A. Servidor ================= */
   sec('A. Servidor: concurrencia, difusión, entradas malformadas, límites');
-  { const sv=Servidor(8768,{MAX_SALAS:'60'}); await sv.arranca(); const P=(ruta,body)=>sv.pide(ruta,{method:'POST',headers:J,body});
+  { const sv=Servidor(8768,{MAX_SALAS:'120'}); await sv.arranca(); const P=(ruta,body)=>sv.pide(ruta,{method:'POST',headers:J,body});
     /* 400 escrituras simultáneas sobre la misma partida: no se pierde ninguna */
     await P('/api/sala/carga','{"op":"set","d":{"rev":1,"jug":{}}}');
     const rs=await Promise.all(Array.from({length:400},(_,i)=>P('/api/sala/carga',JSON.stringify({op:'update',d:{jug:{['k'+i]:{n:'N'+i,t:i}}}}))));
@@ -52,9 +52,18 @@ const J={'content-type':'application/json'};
     await Promise.all(['\x00\x01\x02\x03\r\n\r\n','GET / HTTP/9.9\r\n\r\n','GET /\x00 HTTP/1.1\r\nHost: x\r\n\r\n','POST /api/sala/a HTTP/1.1\r\nHost: x\r\nContent-Length: 5000\r\n\r\n{"op":','GET / HTTP/1.1\r\nHost: x\r\nX-A: '+'a'.repeat(100000)+'\r\n\r\n','POST /api/sala/a HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n','GET /api/sala/a/eventos HTTP/1.1\r\nHost: x\r\n\r\n','POST /api/sala/a HTTP/1.1\r\nHost: x\r\nContent-Length: 200000\r\n\r\n'+'x'.repeat(200000)].flatMap(d=>[crudo(d),crudo(d),crudo(d)]));
     await duerme(300); h=JSON.parse((await sv.pide('/health')).body||'{}'); t(h.ok===true&&h.oyentes===0&&sv.caidas===0,'tras HTTP roto, cabeceras gigantes y cuerpos a medias, el servidor sigue en pie y sin oyentes colgados',[h,sv.caidas]);
     const f2=await sv.foto('carga'); t(f2&&Object.keys(f2.data.jug).length===400&&({}).a===undefined,'y la partida de la primera prueba sigue intacta');
+    /* códigos: 40 sesiones abiertas a la vez tienen códigos distintos; una sesión cerrada resiste 300 intentos */
+    const cods=(await Promise.all(Array.from({length:40},()=>sv.pide('/api/sala',{method:'POST'})))).map(q=>{ try{ return JSON.parse(q.body).codigo; }catch(e){ return q.status; } });
+    t(cods.every(c=>/^\d{6}$/.test(c))&&new Set(cods).size===40,'40 sesiones abiertas a la vez: 40 códigos de 6 cifras distintos',cods.filter(c=>!/^\d{6}$/.test(c)).slice(0,5));
+    const kc=cods[0]; await P('/api/sala/'+kc,JSON.stringify({op:'set',u:'anfitrion1',d:{rev:1,cerrada:true,disp:{anfitrion1:{t:1},dentro22:{t:2}},jug:{}}}));
+    const us=()=>pick(['','x','intruso'+Math.floor(r()*1e6),'__proto__','constructor','disp','toString','valueOf','anfitrion1 ','ANFITRION1','dentro2','dentro222',basura(8),basura(30),'a'.repeat(50),'../anfitrion1','anfitrion1%00','null','0']);
+    const ataques=await Promise.all(Array.from({length:300},(_,i)=>{ const u=us(), d=pick([{cerrada:false},{disp:{[u||'x']:{t:1}}},{rev:99,pantalla:'final'},{disp:null},{cerrada:0}]); return i%3===0?new Promise(res=>{ const q=http.get(sv.origen+'/api/sala/'+kc+'/eventos?u='+encodeURIComponent(u),w=>{ res(w.statusCode); q.destroy(); }); q.on('error',()=>res(0)); }):P('/api/sala/'+kc,JSON.stringify({op:i%3===1?'update':'set',u,d})).then(q=>q.status); }));
+    const fk=await sv.foto(kc), ik=JSON.parse((await sv.pide('/api/sala/'+kc+'?u=intruso1')).body);
+    t(ataques.every(x=>x===403)&&ik.cerrada&&!ik.miembro&&fk===null,'una sesión cerrada rechaza 300 intentos de escuchar, escribir, colarse o reabrirla',[...new Set(ataques)]);
+    t((await P('/api/sala/'+kc,JSON.stringify({op:'update',u:'dentro22',d:{beat:3}}))).status===204,'y quien estaba dentro sigue pudiendo escribir');
     /* tope de salas */
-    const cs=[]; for(let i=0;i<120;i++) cs.push((await P('/api/sala/tope-'+i,'{"op":"set","d":{"rev":1}}')).status); h=JSON.parse((await sv.pide('/health')).body);
-    t(cs.includes(503)&&cs.every(c=>c===204||c===503)&&h.salas<=60&&(await P('/api/sala/carga','{"op":"update","d":{"sigue":1}}')).status===204,'al llegar al tope de salas responde 503 y las partidas existentes siguen funcionando',[h.salas,cs.filter(c=>c===503).length]);
+    const cs=[]; for(let i=0;i<200;i++) cs.push((await P('/api/sala/tope-'+i,'{"op":"set","d":{"rev":1}}')).status); h=JSON.parse((await sv.pide('/health')).body);
+    t(cs.includes(503)&&cs.every(c=>c===204||c===503)&&h.salas<=120&&(await sv.pide('/api/sala',{method:'POST'})).status===503&&(await P('/api/sala/carga','{"op":"update","d":{"sigue":1}}')).status===204,'al llegar al tope de salas responde 503 y las partidas existentes siguen funcionando',[h.salas,cs.filter(c=>c===503).length]);
     t(sv.caidas===0&&sv.vivo,'el servidor no se ha caído ni una vez en toda la carga',sv.caidas); await sv.para(); }
 
   /* ================= B y C. Monos ================= */
@@ -85,15 +94,18 @@ const J={'content-type':'application/json'};
         if(document.documentElement.lang!==LANG_HTML[idioma()]) f.push('<html lang> no coincide');
         if(!document.querySelector('#guia').open&&document.querySelector('#app .retablo')&&!document.querySelector('#app .retablo svg')) f.push('retablo sin escena');
       }catch(e){ f.push('excepción al comprobar: '+e.message); } return f; };
-    window.__foto=()=>JSON.stringify(S); window.__donde=()=>dentro?S.pantalla:'home'; };
+    window.__foto=()=>Red.salas&&!Red.codigo?'fuera':JSON.stringify(S); window.__fuera=()=>!!(Red.salas&&!Red.codigo); window.__donde=()=>dentro?S.pantalla:'home'; };
   async function dispositivo(nombre,url,vp,locale,real=true){ const ctx=await b.newContext({viewport:vp,locale}); const p=await ctx.newPage();
     p.on('console',m=>{ if(m.type()!=='error') return; if(enReinicio()&&/net::ERR_|status of 409/.test(m.text())) return; errs.push(nombre+' console: '+m.text()); }); p.on('pageerror',e=>errs.push(nombre+' pageerror: '+e.message+' @ '+(e.stack||'').split('\n')[1])); p.on('response',q=>{ if(q.status()>=400&&!(enReinicio()&&(q.status()>=500||q.status()===409))) errs.push(nombre+' http '+q.status()+' '+q.url()); });
     await ctx.addInitScript(preparaPagina); if(!real) await ctx.route('**/health',r=>r.fulfill({status:200,contentType:'application/json',body:'{"ok":true,"sync":false}'})); await p.goto(url); return p; }
   async function mono(ps,r,pasos,etiqueta,opc={}){
-    const pick=a=>a[Math.floor(r()*a.length)], malas=new Map(); let hechos=0, enCorte=false;
+    const pick=a=>a[Math.floor(r()*a.length)], malas=new Map(); let hechos=0, enCorte=false, cierres=0;
     const anota=(m)=>malas.set(m,(malas.get(m)||0)+1);
     const accion=async p=>{ const x=r(), donde=await p.evaluate(()=>window.__donde()); vistas.add(donde);
       if(await p.evaluate(()=>document.querySelector('#guia').open)){ if(r()<.7) await p.evaluate(()=>window.__pulsa('cerrar-guia',0)); else await p.keyboard.press('Escape'); return; }
+      if(await p.evaluate(()=>window.__fuera())){ vistas.add('portada sin sesión'); const y=r();   /* sin sesión: escribe el código (o uno malo); nunca abre otra, para que los cuatro sigan juntos */
+        if(opc.codigo&&y<.85){ await p.fill('#in-codigo',y<.68?opc.codigo:pick(['000000','12','abc','999999999999','<b>x</b>','   ',opc.codigo+'1','١٢٣٤٥٦','-'])).catch(()=>{}); await p.press('#in-codigo','Enter').catch(()=>{}); await duerme(260); }
+        else await p.evaluate(a=>window.__pulsa(a,0),pick(['lang','guia','musica'])); return; }
       if(donde==='home'&&x<.85){ const bs=await p.evaluate(()=>window.__botones()); const a=bs.some(s=>s.startsWith('entrar'))?'entrar':bs.some(s=>s.startsWith('continuar'))&&r()<.7?'continuar':'crear'; await p.evaluate(a=>window.__pulsa(a,0),a); return; }
       if(x<.58){ let bs=(await p.evaluate(()=>window.__botones())).map(s=>s.split('|')); if(!bs.length) return; const prim=bs.filter(q=>q[1]==='1'&&q[0]!=='crear'); let el=r()<.6&&prim.length?pick(prim):pick(bs);
         if(['crear','inicio'].includes(el[0])&&r()>.06) el=pick(bs.filter(q=>!['crear','inicio'].includes(q[0])).concat([el]).slice(0,-1).length?bs.filter(q=>!['crear','inicio'].includes(q[0])):[el]);
@@ -105,8 +117,11 @@ const J={'content-type':'application/json'};
       if(x<.93){ await p.keyboard.press(pick(['ArrowRight','Tab','Enter','Escape','ArrowRight','Space'])).catch(()=>{}); return; }
       if(x<.97){ await p.setViewportSize({width:320+Math.floor(r()*1100),height:480+Math.floor(r()*520)}); return; }
       await p.evaluate(()=>window.__pulsa('inicio',0)); };
-    const comprueba=async paso=>{ let fotos=[]; for(let i=0;i<50;i++){ fotos=await Promise.all(ps.map(p=>p.evaluate(()=>window.__foto()).catch(()=>'recargando'))); if(fotos.every(f=>f===fotos[0])) break; await duerme(100); }
-      if(ps.length>1&&!fotos.every(f=>f===fotos[0])){ const o=fotos.map(f=>{try{const s=JSON.parse(f); return s.pantalla+' rev'+s.rev+' h'+s.hechos.length+' b'+s.beat+' j'+Object.keys(s.jug).length+' '+s.lang+' '+s.wid;}catch(e){return f;}}); anota('los dispositivos no convergen: '+o.join(' | ')); }
+    const comprueba=async paso=>{ let fotos=[]; for(let i=0;i<50;i++){ fotos=await Promise.all(ps.map(p=>p.evaluate(()=>window.__foto()).catch(()=>'recargando'))); const d=fotos.filter(f=>f!=='fuera'); if(d.every(f=>f===d[0])) break; await duerme(100); }
+      if(opc.codigo&&!enReinicio()){ const mira=async()=>{ try{ return JSON.parse((await sv.pide('/api/sala/'+opc.codigo+'?u=intruso'+paso)).body); }catch(e){ return {}; } }, a=await mira();   /* un intruso prueba la puerta: si está cerrada, no pasa */
+        if(a.cerrada){ cierres++; const w=await sv.pide('/api/sala/'+opc.codigo,{method:'POST',headers:J,body:JSON.stringify({op:'update',u:'intruso'+paso,d:{}})}), e=await new Promise(res=>{ const q=http.get(sv.origen+'/api/sala/'+opc.codigo+'/eventos?u=intruso'+paso,x=>{ res(x.statusCode); q.destroy(); }); q.on('error',()=>res(0)); }), b=await mira(); if(b.cerrada&&(w.status!==403||e!==403||a.miembro)) anota('una sesión cerrada dejó pasar a un intruso: '+w.status+'/'+e); } }
+      fotos=fotos.filter(f=>f!=='fuera');
+      if(fotos.length>1&&!fotos.every(f=>f===fotos[0])){ const o=fotos.map(f=>{try{const s=JSON.parse(f); return s.pantalla+' rev'+s.rev+' h'+s.hechos.length+' b'+s.beat+' j'+Object.keys(s.jug).length+' '+s.lang+' '+s.wid;}catch(e){return f;}}); anota('los dispositivos no convergen: '+o.join(' | ')); }
       for(let i=0;i<ps.length;i++){ const f=await ps[i].evaluate(()=>window.__inv()).catch(e=>['no se pudo comprobar: '+e.message.split('\n')[0]]); for(const m of f) anota(m); } };
     for(let k=0;k<pasos;k++){
       if(opc.reinicioEn===k){ tolera=Infinity; enCorte=true; await sv.para(); await duerme(300); for(let i=0;i<4;i++){ await accion(pick(ps)).catch(()=>{}); await duerme(60); } await sv.arranca(); enCorte=false; tolera=Date.now()+8000; await duerme(3600); }
@@ -114,18 +129,26 @@ const J={'content-type':'application/json'};
       await Promise.all(tanda); hechos+=rafaga; await duerme(20+Math.floor(r()*60));
       if(k%12===11){ await duerme(320); await comprueba(k); } }
     await duerme(700); await comprueba(pasos);
-    t(malas.size===0,`${etiqueta}: ${hechos} acciones al azar sin romper ninguna regla`,[...malas].slice(0,8).map(([m,n])=>n+'× '+m)); }
+    t(malas.size===0,`${etiqueta}: ${hechos} acciones al azar sin romper ninguna regla`,[...malas].slice(0,8).map(([m,n])=>n+'× '+m)); return cierres; }
 
   sec('B. Monos en cuatro dispositivos a la vez (servidor real)');
   const IDI=[['es','es-ES'],['pt','pt-BR'],['it','it-IT']];
-  for(const sem of SEMILLAS){ const r=azar(sem*7919), [l,loc]=IDI[(sem-1)%3], url=sv.origen+'/?sala=monos-'+sem;
+  const abreSesion=async p=>{ await p.evaluate(()=>window.__pulsa('crear',0)); await p.waitForSelector('.pin',{timeout:8000}); return (await p.textContent('.pin')).replace(/\s/g,''); };
+  const entraCodigo=async(p,c)=>{ await p.fill('#in-codigo',c); await p.press('#in-codigo','Enter'); await p.waitForFunction(()=>dentro,null,{timeout:8000}).catch(()=>{}); };
+  let cierresVistos=0;
+  for(const sem of SEMILLAS){ const r=azar(sem*7919), [l,loc]=IDI[(sem-1)%3], url=sv.origen+'/';
     const ps=[await dispositivo(`s${sem}A`,url,{width:360,height:640},loc), await dispositivo(`s${sem}B`,url,{width:390,height:844},'es-ES'), await dispositivo(`s${sem}C`,url,{width:768,height:1024},'it-IT'), await dispositivo(`s${sem}D`,url,{width:1280,height:800},'pt-BR')];
-    await duerme(600); await ps[0].evaluate(()=>window.__pulsa('crear',0)); await ps[0].fill('#in-nombre','Organiza'); await ps[0].press('#in-nombre','Enter'); await duerme(300);
-    await mono(ps,r,PASOS,`semilla ${sem} (${l})`,{reinicioEn:sem===SEMILLAS[1]?Math.floor(PASOS/2):-1});
+    await duerme(600); const codigo=await abreSesion(ps[0]); await ps[0].fill('#in-nombre','Organiza'); await ps[0].press('#in-nombre','Enter'); await duerme(300); for(const p of ps.slice(1)) await entraCodigo(p,codigo);
+    t((await Promise.all(ps.map(p=>p.evaluate(()=>dentro&&Red.codigo)))).every(c=>c===codigo),`semilla ${sem}: los cuatro dispositivos entran con el código ${codigo}`);
+    cierresVistos+=await mono(ps,r,PASOS,`semilla ${sem} (${l})`,{codigo,reinicioEn:sem===SEMILLAS[1]?Math.floor(PASOS/2):-1});
+    /* al acabar: si la sesión está cerrada, un móvil nuevo no entra; si está abierta, entra */
+    { let inf={}; try{ inf=JSON.parse((await sv.pide('/api/sala/'+codigo)).body); }catch(e){} const Q=await dispositivo(`s${sem}Q`,url,{width:390,height:844},loc); await duerme(500); await Q.fill('#in-codigo',codigo); await Q.press('#in-codigo','Enter'); await duerme(900);
+      let inf2={}; try{ inf2=JSON.parse((await sv.pide('/api/sala/'+codigo)).body); }catch(e){} const fuera=await Q.evaluate(()=>window.__fuera());
+      if(inf.cerrada===inf2.cerrada) t(inf.existe&&(inf.cerrada?fuera&&!!(await Q.$('.aviso-ses')):!fuera),`semilla ${sem}: un móvil nuevo ${inf.cerrada?'no entra en la sesión cerrada':'entra en la sesión abierta'}`,[inf,fuera]); await Q.context().close(); }
     for(const p of ps) await p.context().close(); }
   /* una partida dirigida hasta el final con monos estorbando: se llega a Belén en los tres idiomas */
-  for(const [l,loc] of IDI){ const r=azar(l.charCodeAt(0)*131), url=sv.origen+'/?sala=final-'+l; const A=await dispositivo('f'+l+'A',url,{width:360,height:640},loc), B=await dispositivo('f'+l+'B',url,{width:414,height:896},loc);
-    await duerme(500); await A.evaluate(()=>window.__pulsa('crear',0)); for(const n of ['Uno','Dos','Tres','WWWWWWWWWWWWWWWWWW','👨‍👩‍👧‍👦 familia','Seis','Siete','Ocho','Nueve','Diez','Once','Doce','Trece','Catorce']){ await A.fill('#in-nombre',n); await A.press('#in-nombre','Enter'); } await duerme(300); await B.evaluate(()=>window.__pulsa('entrar',0));
+  for(const [l,loc] of IDI){ const r=azar(l.charCodeAt(0)*131), url=sv.origen+'/'; const A=await dispositivo('f'+l+'A',url,{width:360,height:640},loc), B=await dispositivo('f'+l+'B',url,{width:414,height:896},loc);
+    await duerme(500); const codigo=await abreSesion(A); for(const n of ['Uno','Dos','Tres','WWWWWWWWWWWWWWWWWW','👨‍👩‍👧‍👦 familia','Seis','Siete','Ocho','Nueve','Diez','Once','Doce','Trece','Catorce']){ await A.fill('#in-nombre',n); await A.press('#in-nombre','Enter'); } await duerme(300); await entraCodigo(B,codigo);
     let fin=false, malas=new Set(); for(let k=0;k<900&&!fin;k++){ const bs=(await A.evaluate(()=>window.__botones())).map(s=>s.split('|')); const prim=bs.find(q=>q[1]==='1'&&q[0]!=='crear'); if(prim) await A.evaluate(a=>window.__pulsa(a,0),prim[0]); else await duerme(60);
       if(r()<.3) await B.evaluate(i=>{ const ks=['beat-next','beat-prev','luz','abrir','a-oracion','a-relato','lang','salir','a-umbral','a-nombres','quitar']; try{ACC[ks[i%ks.length]]({dataset:{k:Object.keys(S.jug)[i%14],l:'es'}});}catch(e){} },Math.floor(r()*1000));
       if(k%9===0){ await duerme(120); for(const p of [A,B]) for(const m of await p.evaluate(()=>window.__inv())) malas.add(m); vistas.add(await A.evaluate(()=>window.__donde())); }
@@ -149,7 +172,8 @@ const J={'content-type':'application/json'};
     t(peor.size===0&&(await p.evaluate(()=>S.pantalla))==='final',`a ${ancho} px, la ruleta a velocidad real y los nombres de 18 letras sin espacios no desbordan ninguna pantalla`,[...peor].slice(0,6)); await p.context().close(); }
 
   sec('Cobertura y errores');
-  t(['home','inscripcion','umbral','ruleta','relato','oracion','final'].every(x=>vistas.has(x)),'los monos han pasado por todas las pantallas',[...vistas]);
+  t(['home','portada sin sesión','inscripcion','umbral','ruleta','relato','oracion','final'].every(x=>vistas.has(x)),'los monos han pasado por todas las pantallas, incluida la portada sin sesión',[...vistas]);
+  t(cierresVistos>0,'durante los monos, un intruso probó la puerta de sesiones cerradas',cierresVistos);
   t(sv.caidas===0,'el servidor no se cayó durante los monos (solo el reinicio provocado)',sv.caidas);
   const unicos=[...new Set(errs)]; t(unicos.length===0,'ningún error de consola, excepción ni respuesta 4xx/5xx en ningún dispositivo',unicos.slice(0,10));
   console.log(`\nRESULTADO: ${ok} comprobaciones correctas, ${ko} fallidas`); if(ko) console.log(fallos.map(f=>' - '+f).join('\n'));
