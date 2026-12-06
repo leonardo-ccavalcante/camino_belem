@@ -41,13 +41,16 @@
 <svg id="cielo" aria-hidden="true"></svg>
 <header class="barra">
   <button class="marca" data-act="inicio" id="marca"><svg aria-hidden="true"><use href="#i-estrella" fill="currentColor"/></svg><span id="marca-t">Camino a Belén</span></button>
-  <div class="der"><span class="vivo" id="estado" hidden></span><span class="ref" id="progreso"></span><button class="chip lang" id="btn-lang" data-act="lang">ES</button><button class="chip" id="btn-musica" data-act="musica" aria-pressed="true">Música</button><button class="chip" id="btn-guia" data-act="guia">Guía</button></div>
+  <div class="der"><span class="vivo" id="estado" hidden></span><span class="ref" id="progreso"></span><label class="chip lang" id="btn-lang"><span id="lang-c" aria-hidden="true">ES</span><select id="sel-lang" aria-label="Idioma"></select></label><button class="chip" id="btn-musica" data-act="musica" aria-pressed="true">Música</button><button class="chip" id="btn-guia" data-act="guia">Guía</button></div>
 </header>
 <main id="app"></main>
 <dialog id="guia"><div class="guia" id="guia-c"></div></dialog>
 <script src="js/data.es.js"></script>
 <script src="js/data.pt.js"></script>
 <script src="js/data.it.js"></script>
+<script src="js/data.en.js"></script>
+<script src="js/data.de.js"></script>
+<script src="js/data.fr.js"></script>
 <script src="js/i18n.js"></script>
 <script src="js/papas.js"></script>
 <script src="js/scenes.js"></script>

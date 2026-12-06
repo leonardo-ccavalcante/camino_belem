@@ -3,7 +3,7 @@
 Jogo de Advento para percorrer em grupo os passos bíblicos até o nascimento de Jesus.
 Cada pessoa entra com o próprio celular, uma roleta escolhe quem guia cada estação, e todos veem a mesma tela de quem guia: o relato animado, a Palavra de Deus e um convite a recordar, agradecer e partilhar.
 
-Disponível em **espanhol, português (Brasil) e italiano**. De 1 a 14 pessoas; há uma estação por pessoa e a última é sempre Belém.
+Disponível em **espanhol, português (Brasil), italiano, inglês, alemão e francês**. O idioma se escolhe na lista da barra superior, ao lado da música; na primeira visita vale o idioma do navegador. De 1 a 14 pessoas; há uma estação por pessoa e a última é sempre Belém.
 
 ## Rodar localmente
 
@@ -60,7 +60,10 @@ public/
     data.es.js            as 14 estações em espanhol (relato, versículo, card)
     data.pt.js            idem em português
     data.it.js            idem em italiano
-    i18n.js               textos da interface nos três idiomas e seleção de idioma
+    data.en.js            idem em inglês
+    data.de.js            idem em alemão
+    data.fr.js            idem em francês
+    i18n.js               textos da interface nos seis idiomas e seleção de idioma
     papas.js              46 reflexões breves dos papas Francisco e Leão XIV (Advento e Natal), com fonte
     scenes.js             cenas animadas em SVG
     audio.js              música sintetizada (Web Audio)
@@ -77,7 +80,7 @@ Os arquivos em `public/js` são scripts clássicos carregados em ordem; não há
 
 Os testes abrem o jogo em um Chrome real, contra o `server.js` de verdade.
 
-- **`test/suite.js`** percorre partidas completas e confere cada regra: dados, cenas, áudio, partidas de 1 a 14 pessoas, vários aparelhos, permissões, os três idiomas e a sincronização pelo servidor (incluindo um reinício no meio da partida).
+- **`test/suite.js`** percorre partidas completas e confere cada regra: dados, cenas, áudio, partidas de 1 a 14 pessoas, vários aparelhos, permissões, os seis idiomas e a sincronização pelo servidor (incluindo um reinício no meio da partida).
 - **`test/estres.js`** é força bruta: 400 escritas simultâneas, 150 aparelhos na mesma sessão, 1.500 requisições aleatórias, HTTP malformado e 300 tentativas de entrar numa sessão fechada contra o servidor; depois, "macacos" clicando ao acaso em quatro aparelhos ao mesmo tempo, com recargas, nomes hostis, ações forçadas e um reinício do servidor. A cada rodada confere que não há erros, que todos veem a mesma partida e que nada sai da tela.
 
 ```bash
@@ -105,16 +108,21 @@ O relato animado de cada estação é uma narração livre. O versículo exibido
 - **Espanhol:** Sagrada Biblia, versão oficial da Conferencia Episcopal Española, com link para a passagem em conferenciaepiscopal.es/biblia.
 - **Italiano:** La Sacra Bibbia, CEI 2008, com link para a passagem em bibbiaedu.it.
 - **Português:** tradução livre provisória, identificada assim na tela, com a citação para ler na Bíblia da CNBB. Falta substituir pelos 14 versículos da edição da CNBB.
+- **Inglês:** World English Bible, tradução em domínio público, com a citação para ler a passagem na própria Bíblia.
+- **Francês:** Bible Crampon (1923), em domínio público, também só com a citação.
+- **Alemão:** tradução livre, identificada assim na tela, com a citação.
+
+Nestes três idiomas não usei as Bíblias oficiais dos bispos (NABRE, AELF, Einheitsübersetzung), que têm direitos reservados. Para trocá-las basta editar o campo `palabra` de cada estação em `data.en.js`, `data.fr.js` e `data.de.js`, e os textos `pal_fuente` e `fin_gloria` em `i18n.js`.
 
 ## Reflexão final dos papas
 
-Na tela final aparece uma frase breve do papa Francisco ou do papa Leão XIV, com a fonte, a data e o link para o texto completo em vatican.va.
+Na tela final aparece uma frase breve do papa Francisco ou do papa Leão XIV, com a fonte, a data e o link para o texto completo em vatican.va. Ela vem logo depois da «palavra para o presépio»; em seguida fica o bloco «Si tenemos tiempo…», com as três perguntas, que é um drop-down e começa fechado.
 
-- São 46 frases, de textos de Advento e de Natal (2013 a 2026): uma por documento, tirada da versão oficial em espanhol, português e italiano.
+- São 46 frases, de textos de Advento e de Natal (2013 a 2026): uma por documento, tirada da versão oficial em espanhol, português, italiano, inglês, alemão e francês. Quando o documento não existe em um idioma (hoje, um Angelus sem versão francesa), a frase aparece no original italiano, com o link correspondente, e o sorteio prefere as que existem no idioma da sessão.
 - Cada frase está ligada a uma estação do caminho. No final, o jogo prefere uma frase ligada a uma estação que o grupo percorreu.
 - Todos na sessão veem a mesma. Cada aparelho lembra as que já viu e avisa a sessão ao entrar, para que a escolhida seja nova para todos enquanto houver frases novas.
 
-O «Glória» da tela final cita Lucas 2,14 no texto da CEE (espanhol) e da CEI 2008 (italiano); em português segue em tradução livre.
+O «Glória» da tela final cita Lucas 2,14 no texto da CEE (espanhol) e da CEI 2008 (italiano); em português e em alemão segue em tradução livre; em inglês cita a World English Bible e em francês a Bible Crampon.
 
 ## Licença
 

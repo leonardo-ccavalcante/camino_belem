@@ -210,7 +210,7 @@ camino:()=> sky('dusk')+stars(111,40,190)+'<!--f-->'
   +land('M0,386 Q220,350 470,372 T800,330 L800,500 L0,500Z','#514a7a')
   +`<path d="M-20,476 Q200,440 400,446 T660,392 T770,286" stroke="#e0c193" stroke-width="22" fill="none" opacity=".45" stroke-linecap="round"/>`
   +land('M0,470 Q250,450 520,468 T800,452 L800,500 L0,500Z','#5e4f72')
-  +hid(3,`<g transform="translate(64,468)"><path d="M0,0 V-96" stroke="#5a3a2a" stroke-width="6"/><rect x="-34" y="-104" width="68" height="46" rx="4" fill="#f1e6c8"/><text x="0" y="-84" text-anchor="middle" font-family="Fraunces,Georgia,serif" font-weight="700" font-size="${t('e_censo').length>6?9.5:14}" fill="#8a3f3a">${t('e_censo')}</text><path d="M-22,-76 h44 M-22,-68 h30" stroke="#9a8a60" stroke-width="1.6"/></g>`)
+  +hid(3,`<g transform="translate(64,468)"><path d="M0,0 V-96" stroke="#5a3a2a" stroke-width="6"/><rect x="-34" y="-104" width="68" height="46" rx="4" fill="#f1e6c8"/><text x="0" y="-84" text-anchor="middle" font-family="Fraunces,Georgia,serif" font-weight="700" font-size="${(n=>n>6?Math.max(7,Math.min(9.5,58/(n*.68))).toFixed(1):14)(t('e_censo').length)}" fill="#8a3f3a">${t('e_censo')}</text><path d="M-22,-76 h44 M-22,-68 h30" stroke="#9a8a60" stroke-width="1.6"/></g>`)
   +mv('1:0,0;2:140,-6;3:285,-22;4:420,-64',familia(250,462,1.05)),
 
 posada:()=> sky('night')+stars(121,40,170)+'<!--f-->'

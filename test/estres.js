@@ -1,5 +1,5 @@
 /* Fuerza bruta: (A) carga, concurrencia y entradas malformadas contra el servidor; (B) "monos" que pulsan al azar en cuatro
-   dispositivos a la vez, en los tres idiomas, con recargas, cambios de tamaño, nombres hostiles, acciones forzadas y un reinicio
+   dispositivos a la vez, en los seis idiomas, con recargas, cambios de tamaño, nombres hostiles, acciones forzadas y un reinicio
    del servidor; (C) lo mismo en un solo dispositivo, también con el archivo único. Tras cada tanda se comprueba que no hay errores,
    que todos los dispositivos ven la misma partida, que el estado es coherente y que nada se desborda.
    Uso: npm run test:estres   ·   mismas variables que suite.js (PW, CHROME). SEMILLAS=1,2,3 y PASOS=450 para ajustar. */
@@ -74,7 +74,7 @@ const J={'content-type':'application/json'};
   const NOMBRES=['Ana','Leo','<img src=x onerror=window.__xss=1>','"><script>window.__xss=1</script>','👨‍👩‍👧‍👦🎄','مريم العذراء','WWWWWWWWWWWWWWWWWWWWWWWWWWWWWW','   ','  José   María  ','${alert(1)}','{k}','{n}','null','0','__proto__','constructor','&amp;&lt;','‮oculto','a​b','María-José Ñandú','x'.repeat(200),"O'Neil \"Ñ\" & Cía",'İstanbul','ß','<b>negrita</b>','javascript:alert(1)','\\','%','¿?','Zoë'];
   const preparaPagina=()=>{ window.__RAPIDO=true;
     window.__botones=()=>[...document.querySelectorAll('#app [data-act], header [data-act], #guia [data-act]')].filter(e=>!e.disabled&&!e.hidden&&(e.offsetParent!==null||e.closest('dialog[open]'))).map(e=>e.dataset.act+'|'+(e.classList.contains('primario')?1:0));
-    window.__pulsa=(act,i)=>{ const l=[...document.querySelectorAll(`#app [data-act="${act}"], header [data-act="${act}"], #guia [data-act="${act}"]`)].filter(e=>!e.disabled&&!e.hidden); const e=l[i%Math.max(1,l.length)]; if(e) e.click(); return !!e; };
+    window.__pulsa=(act,i)=>{ if(act==='lang'){ const sl=document.querySelector('#sel-lang'); if(!sl||sl.closest('[hidden]')) return false; sl.value=LANGS[(LANGS.indexOf(idioma())+1+i)%LANGS.length]; sl.dispatchEvent(new Event('change',{bubbles:true})); return true; } const l=[...document.querySelectorAll(`#app [data-act="${act}"], header [data-act="${act}"], #guia [data-act="${act}"]`)].filter(e=>!e.disabled&&!e.hidden); const e=l[i%Math.max(1,l.length)]; if(e) e.click(); return !!e; };
     window.__inv=()=>{ const f=[]; try{
         const P=['inscripcion','umbral','ruleta','relato','oracion','final'], app=document.querySelector('#app');
         if(!P.includes(S.pantalla)) f.push('pantalla desconocida '+S.pantalla); if(!LANGS.includes(S.lang)) f.push('idioma desconocido '+S.lang);
@@ -134,11 +134,11 @@ const J={'content-type':'application/json'};
     t(malas.size===0,`${etiqueta}: ${hechos} acciones al azar sin romper ninguna regla`,[...malas].slice(0,8).map(([m,n])=>n+'× '+m)); return cierres; }
 
   sec('B. Monos en cuatro dispositivos a la vez (servidor real)');
-  const IDI=[['es','es-ES'],['pt','pt-BR'],['it','it-IT']];
+  const IDI=[['es','es-ES'],['pt','pt-BR'],['it','it-IT'],['en','en-US'],['de','de-DE'],['fr','fr-FR']];
   const abreSesion=async p=>{ await p.evaluate(()=>window.__pulsa('crear',0)); await p.waitForSelector('.pin',{timeout:8000}); return (await p.textContent('.pin')).replace(/\s/g,''); };
   const entraCodigo=async(p,c)=>{ await p.fill('#in-codigo',c); await p.press('#in-codigo','Enter'); await p.waitForFunction(()=>dentro,null,{timeout:8000}).catch(()=>{}); };
   let cierresVistos=0;
-  for(const sem of SEMILLAS){ const r=azar(sem*7919), [l,loc]=IDI[(sem-1)%3], url=sv.origen+'/';
+  for(const sem of SEMILLAS){ const r=azar(sem*7919), [l,loc]=IDI[(sem+2)%IDI.length], url=sv.origen+'/';
     const ps=[await dispositivo(`s${sem}A`,url,{width:360,height:640},loc), await dispositivo(`s${sem}B`,url,{width:390,height:844},'es-ES'), await dispositivo(`s${sem}C`,url,{width:768,height:1024},'it-IT'), await dispositivo(`s${sem}D`,url,{width:1280,height:800},'pt-BR')];
     await duerme(600); const codigo=await abreSesion(ps[0]); await ps[0].fill('#in-nombre','Organiza'); await ps[0].press('#in-nombre','Enter'); await duerme(300); for(const p of ps.slice(1)) await entraCodigo(p,codigo);
     t((await Promise.all(ps.map(p=>p.evaluate(()=>dentro&&Red.codigo)))).every(c=>c===codigo),`semilla ${sem}: los cuatro dispositivos entran con el código ${codigo}`);
@@ -148,7 +148,7 @@ const J={'content-type':'application/json'};
       let inf2={}; try{ inf2=JSON.parse((await sv.pide('/api/sala/'+codigo)).body); }catch(e){} const fuera=await Q.evaluate(()=>window.__fuera());
       if(inf.cerrada===inf2.cerrada) t(inf.existe&&(inf.cerrada?fuera&&!!(await Q.$('.aviso-ses')):!fuera),`semilla ${sem}: un móvil nuevo ${inf.cerrada?'no entra en la sesión cerrada':'entra en la sesión abierta'}`,[inf,fuera]); await Q.context().close(); }
     for(const p of ps) await p.context().close(); }
-  /* una partida dirigida hasta el final con monos estorbando: se llega a Belén en los tres idiomas */
+  /* una partida dirigida hasta el final con monos estorbando: se llega a Belén en los seis idiomas */
   for(const [l,loc] of IDI){ const r=azar(l.charCodeAt(0)*131), url=sv.origen+'/'; const A=await dispositivo('f'+l+'A',url,{width:360,height:640},loc), B=await dispositivo('f'+l+'B',url,{width:414,height:896},loc);
     await duerme(500); const codigo=await abreSesion(A); for(const n of ['Uno','Dos','Tres','WWWWWWWWWWWWWWWWWW','👨‍👩‍👧‍👦 familia','Seis','Siete','Ocho','Nueve','Diez','Once','Doce','Trece','Catorce']){ await A.fill('#in-nombre',n); await A.press('#in-nombre','Enter'); } await duerme(300); await entraCodigo(B,codigo);
     let fin=false, malas=new Set(); for(let k=0;k<900&&!fin;k++){ const bs=(await A.evaluate(()=>window.__botones())).map(s=>s.split('|')); const prim=bs.find(q=>q[1]==='1'&&q[0]!=='crear'); if(prim) await A.evaluate(a=>window.__pulsa(a,0),prim[0]); else await duerme(60);
@@ -165,7 +165,7 @@ const J={'content-type':'application/json'};
   sec('C. Monos en un solo dispositivo (sin sincronización y archivo único)');
   execFileSync(process.execPath,[path.join(RAIZ,'scripts','build-single.js')],{stdio:'ignore'});
   for(const [i,[url,real,et]] of [[sv.origen+'/index.html',false,'servidor sin sincronización'],['file://'+path.join(RAIZ,'dist','index.html'),false,'archivo único']].entries()){
-    const [l,loc]=IDI[(i+1)%3]; const p=await dispositivo('solo'+i,url,{width:320,height:568},loc,real); await duerme(400); await p.evaluate(()=>window.__pulsa('crear',0)); await p.fill('#in-nombre','Sola'); await p.press('#in-nombre','Enter');
+    const [l,loc]=IDI[(i+3)%IDI.length]; const p=await dispositivo('solo'+i,url,{width:320,height:568},loc,real); await duerme(400); await p.evaluate(()=>window.__pulsa('crear',0)); await p.fill('#in-nombre','Sola'); await p.press('#in-nombre','Enter');
     await mono([p],azar(4242+i),PASOS,`${et} (${l}, 320 px)`); await p.context().close(); }
 
   /* la ruleta a velocidad real: un cuadrado que gira no puede ensanchar la página, ni un nombre larguísimo */
