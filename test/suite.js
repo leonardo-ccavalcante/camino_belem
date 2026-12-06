@@ -295,6 +295,7 @@ function Sala(){ let store=null; const pages=new Set();
     t((await txt(p,'.home h1'))===U.home_h1.replace(/<[^>]+>/g,''),`[${l}] portada en el idioma`,await txt(p,'.home h1')); t((await txt(p,'#marca-t'))===U.marca&&(await txt(p,'#btn-guia'))===U.guia,`[${l}] cabecera en el idioma`);
     t((await txt(p,'#btn-lang'))===l.toUpperCase()&&(await p.$eval('#btn-lang',e=>!e.hidden&&e.nextElementSibling.id==='btn-musica'&&e.getAttribute('aria-label').length>6))&&!(await p.$('#app [data-act="lang"]')),`[${l}] el idioma es un botón de la barra superior, junto a la música, y muestra el idioma activo`); await cabeOk(p,`inicio [${l}] a 360 px`);
     await mira('inicio'); await noDesborda(p,`inicio [${l}]`);
+    t(!(await p.$('.tres'))&&!(await p.$('.home ol'))&&(await p.$$eval('.home .txt > *',x=>x.length))<=5,`[${l}] la portada ya no lleva los tres pasos ni la nota de los móviles`,await p.$$eval('.home .txt > *',x=>x.map(e=>e.tagName+'.'+e.className)));
     await p.click('[data-act="guia"]'); const gt=await txt(p,'#guia-c'); t(gt.startsWith(U.g_h)&&fuga(gt,l).length===0,`[${l}] la guía está en el idioma`,fuga(gt,l)); t(l==='it'?gt.includes('Conferenza Episcopale Italiana'):gt.includes('CNBB'),`[${l}] la guía nombra la Biblia que corresponde`); await p.click('[data-act="cerrar-guia"]');
     await p.click('[data-act="crear"]'); t((await p.evaluate(()=>S.lang))===l,`[${l}] la partida nace en ese idioma`);
     for(const n of NJ){ await p.fill('#in-nombre',n); await p.press('#in-nombre','Enter'); }
@@ -400,7 +401,7 @@ function Sala(){ let store=null; const pages=new Set();
   { const real=(n,extra={})=>nueva({n,real:true,url:ORIGEN+'/',...extra}), cod=async(p,c)=>{ await p.fill('#in-codigo',c); await p.press('#in-codigo','Enter'); await w(p,600); }, info=async c=>{ try{ return JSON.parse((await pide('/api/sala/'+c)).body); }catch(e){ return {}; } };
     const CERRADA='Esa sesión ya ha salido y no admite a más personas.';
     const A=await real('RA',{vp:{width:1280,height:800}}), B=await real('RB'), C=await real('RC',{vp:{width:360,height:640}}); await w(A,700);
-    t((await txt(A,'[data-act="crear"]'))==='Abrir una sesión nueva'&&!!(await A.$('#f-codigo'))&&!(await has(A,'entrar'))&&(await A.$eval('#estado',e=>e.hidden)),'[sesión] la portada ofrece abrir una sesión nueva o escribir un código'); await noDesborda(C,'[sesión] portada con el campo del código a 360 px');
+    t((await txt(A,'[data-act="crear"]'))==='Abrir una sesión nueva'&&!!(await A.$('#f-codigo'))&&!(await has(A,'entrar'))&&(await A.$eval('#estado',e=>e.hidden)),'[sesión] la portada ofrece abrir una sesión nueva o escribir un código'); await noDesborda(C,'[sesión] portada con el campo del código a 360 px'); t(!(await C.$('.tres'))&&!(await C.$('.home ol'))&&!/Gira la ruleta|desde su móvil/.test(await txt(C,'.home .txt')),'[sesión] la portada termina en el campo del código, sin los tres pasos');
     await A.click('[data-act="crear"]'); await A.waitForSelector('.pin'); const codigo=(await txt(A,'.pin')).replace(/\s/g,'');
     t(/^\d{6}$/.test(codigo)&&A.url().endsWith('?sala='+codigo)&&(await txt(A,'#estado'))==='En vivo','[sesión] quien abre recibe un código de 6 cifras y queda "En vivo"',codigo);
     await A.fill('#in-nombre','Leo'); await A.press('#in-nombre','Enter'); await w(A,300);
