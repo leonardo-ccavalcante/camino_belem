@@ -83,6 +83,8 @@ const J={'content-type':'application/json'};
             if(['ruleta','relato','oracion','final'].includes(S.pantalla)){ if(S.hechos.length+S.restantes.length!==S.plan.length) f.push('hechos+restantes≠plan '+S.hechos.length+'+'+S.restantes.length+'≠'+S.plan.length); if(S.hechos.some(h=>S.restantes.includes(h.n))) f.push('alguien guía dos veces'); } }
           else if(['ruleta','relato','oracion','final'].includes(S.pantalla)) f.push('en camino sin plan');
           if(S.pantalla==='final'&&S.hechos.length!==S.plan.length) f.push('final sin terminar');
+          if(S.pantalla==='final'&&dentro){ const pp=document.querySelector('.papa'); if(!pp||!PAPAS[Number(pp.dataset.papa)]||pp.querySelector('blockquote').textContent!==PAPAS[Number(pp.dataset.papa)][idioma()]) f.push('final sin reflexión del Papa'); if(document.querySelector('.t-3')) f.push('sigue la caja Nosotros'); }
+          if(S.papa!==null&&!(Number.isInteger(S.papa)&&S.papa>=0&&S.papa<PAPAS.length)) f.push('reflexión fuera de rango '+S.papa);
           if(S.actual){ if(!S.restantes.includes(S.actual.n)) f.push('guía que no está entre los restantes'); const st=EST[S.plan[S.hechos.length]]; if(!st) f.push('guía sin estación'); else if(!(S.beat>=1&&S.beat<=st.beats.length)) f.push('tiempo del relato fuera de rango '+S.beat); if(!['relato','palabra'].includes(S.fase)) f.push('fase '+S.fase); }
           if(Object.keys(S.jug).length>400) f.push('demasiados jugadores'); }
         if(!app.firstElementChild) f.push('pantalla vacía');
@@ -157,6 +159,7 @@ const J={'content-type':'application/json'};
     for(const p of [A,B]) for(const m of await p.evaluate(()=>window.__inv())) malas.add(m);
     t(fin&&hechosA.split('|').length===14&&new Set(hechosA.split('|')).size===14&&igual&&malas.size===0,`[${l}] 14 personas llegan a Belén con otro móvil forzando acciones: cada una guía una vez y ambos ven lo mismo`,[fin,igual,[...malas].slice(0,6)]);
     t((await A.$$eval('.nombre-estrella',x=>x.length).catch(()=>0))>=0&&(await A.evaluate(()=>document.querySelectorAll('.llevamos li').length))===14,`[${l}] la pantalla final recoge a las 14 personas`);
+    t((await A.textContent('.papa blockquote'))===(await B.textContent('.papa blockquote'))&&(await A.evaluate(()=>Number.isInteger(S.papa)&&S.papa===Number(document.querySelector('.papa').dataset.papa))),`[${l}] los dos móviles ven la misma reflexión del Papa`);
     await A.context().close(); await B.context().close(); }
 
   sec('C. Monos en un solo dispositivo (sin sincronización y archivo único)');

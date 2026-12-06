@@ -5,7 +5,7 @@ const WID=Math.random().toString(36).slice(2,9), LK='camino-belen-v2-';
 const L={get(k){try{return JSON.parse(localStorage.getItem(LK+k)||'null');}catch(e){return null;}},set(k,v){try{localStorage.setItem(LK+k,JSON.stringify(v));}catch(e){}}};
 function detectar(){const n=String((navigator.languages&&navigator.languages[0])||navigator.language||'es').slice(0,2).toLowerCase();return LANGS.includes(n)?n:'es';}
 let langLocal=LANGS.includes(L.get('lang'))?L.get('lang'):detectar();
-const NUEVO=()=>({v:2,id:String(Date.now()),lang:langLocal,pantalla:'inscripcion',jug:{},pal:{},plan:[],hechos:[],restantes:[],actual:null,giro:null,beat:1,fase:'relato',anfitrion:null,cerrada:false,disp:{},rev:0,wid:WID});
+const NUEVO=()=>({v:2,id:String(Date.now()),lang:langLocal,pantalla:'inscripcion',jug:{},pal:{},plan:[],hechos:[],restantes:[],actual:null,giro:null,beat:1,fase:'relato',anfitrion:null,cerrada:false,disp:{},vis:{},papa:null,rev:0,wid:WID});
 let S=NUEVO(), dentro=false, giroVisto=null, recienEncendida=false, yo=L.get('yo'), nk=0, aviso=null, ocupadoSesion=false;
 /* sesiones con código (solo con servidor propio): quien abre recibe un código, los demás lo escriben; al preparar la salida se cierra */
 const limpiaCodigo=v=>String(v).toLowerCase().replace(/[^a-z0-9-]/g,'').slice(0,40);
@@ -82,7 +82,7 @@ const Red={vivo:false,doc:null,uid:null,puede:null,dueno:false,existe:false,prim
 };
 function mezcla(a,b){for(const k in b){if(b[k]&&typeof b[k]==='object'&&!Array.isArray(b[k])&&a[k]&&typeof a[k]==='object'&&!Array.isArray(a[k])) mezcla(a[k],b[k]); else a[k]=b[k];} return a;}
 function sello(){S.rev=(S.rev||0)+1; S.wid=WID; if(!Red.vivo) L.set('S',S);}
-function guardar(crear){sello(); const p=JSON.parse(JSON.stringify(S)); delete p.jug; delete p.pal; Red.envia(p,crear);}
+function guardar(crear){sello(); const p=JSON.parse(JSON.stringify(S)); delete p.jug; delete p.pal; delete p.vis; Red.envia(p,crear);}
 function guardarMapa(campo,k,v){S[campo]=S[campo]||{}; S[campo][k]=Object.assign(S[campo][k]||{},v); sello(); Red.envia({[campo]:{[k]:v},rev:S.rev,wid:WID});}
 function estado(){
   const e=$('#estado'); if(!e) return;
@@ -100,6 +100,7 @@ function aplicarIdioma(){
 function alCambio(prev){
   estado();
   if(!dentro){pintar(); return;}
+  if(prev.id!==S.id) publicaVistas();   /* camino nuevo en la misma sesión */
   if(prev.id!==S.id||prev.pantalla!==S.pantalla||(prev.lang!==S.lang&&S.pantalla!=='inscripcion')){ if(prev.id===S.id&&prev.pantalla!==S.pantalla&&S.pantalla==='ruleta'&&S.hechos.length>prev.hechos.length){recienEncendida=true; Mus.luz();} pintar(); if(prev.pantalla!==S.pantalla) window.scrollTo(0,0); return;}
   if(S.pantalla==='inscripcion'||S.pantalla==='umbral'){const i=$('#in-nombre'),v=i?i.value:'',f=i&&document.activeElement===i; pintar(); const j=$('#in-nombre'); if(j){j.value=v; if(f) j.focus();}}
   else if(S.pantalla==='ruleta'){ if(S.giro&&S.giro.id!==giroVisto) animarGiro(); else if(JSON.stringify(prev.hechos)!==JSON.stringify(S.hechos)||JSON.stringify(prev.actual)!==JSON.stringify(S.actual)) pintar(); }
@@ -121,6 +122,7 @@ function pintar(){
   if(pant==='ruleta'){ if(enGiro()) animarGiro(); else giroVisto=S.giro?S.giro.id:null; }
   if(pant==='relato'){setBeat($('#retablo'),S.beat); pintarNarra(); setTimeout(()=>{const r=$('#retablo'); if(r) r.classList.add('abierto');},450); Mus.veni(S.hechos.length);}
   if(pant==='oracion') setBeat($('#retablo'),estActual().beats.length);
+  if(pant==='final') marcaPapa();
   recienEncendida=false;
 }
 const sigue=x=>`<p class="sigue">${x}</p>`;
@@ -222,18 +224,41 @@ function vOracion(){
 }
 const palabrasHTML=()=>lista(S.pal).map(([k,v])=>`<li>${esc(v.p)}</li>`).join('');
 function pintarPalabras(){const u=$('#palabras'); if(u) u.innerHTML=palabrasHTML();}
+/* Reflexión final de los papas: la misma para toda la sesión (va en la partida, S.papa) y distinta en cada camino:
+   cada dispositivo recuerda las que ya vio y las publica al entrar (S.vis), y quien cierra el camino elige una que nadie haya visto. */
+const vistasPapa=()=>{ const v=L.get('papas'); return Array.isArray(v)?[...new Set(v.filter(i=>Number.isInteger(i)&&i>=0&&i<PAPAS.length))]:[]; };
+function publicaVistas(){ if(!(Red.vivo&&Red.uid&&puedeEscribir()&&soyMiembro())) return; const l=vistasPapa(), ya=S.vis&&S.vis[Red.uid]&&S.vis[Red.uid].l; if(JSON.stringify(ya||null)!==JSON.stringify(l)) guardarMapa('vis',Red.uid,{l}); }
+function eligePapa(){
+  const todas=[...PAPAS.keys()], mias=new Set(vistasPapa()), vistas=new Set(mias);
+  for(const k in (S.vis||{})){ const l=S.vis[k]&&S.vis[k].l; if(Array.isArray(l)) for(const i of l) if(Number.isInteger(i)&&i>=0&&i<PAPAS.length) vistas.add(i); }
+  const plan=new Set(S.plan||[]), delCamino=l=>{ const d=l.filter(i=>plan.has(PAPAS[i].e)); return d.length?d:l; };   /* primero, las que enlazan con una estación recorrida */
+  let c=todas.filter(i=>!vistas.has(i));                 /* nadie de la sesión la ha visto */
+  if(!c.length) c=todas.filter(i=>!mias.has(i));         /* al menos, que sea nueva para este dispositivo */
+  if(!c.length){ L.set('papas',[]); c=todas; }           /* ya las vio todas: vuelve a empezar */
+  c=delCamino(c);
+  return c[Math.floor(Math.random()*c.length)];
+}
+const papaActual=()=>Number.isInteger(S.papa)&&PAPAS[S.papa]?S.papa:[...String(S.id)].reduce((a,c)=>(a*31+c.charCodeAt(0))>>>0,7)%PAPAS.length;
+function marcaPapa(){ const v=vistasPapa(), i=papaActual(); if(!v.includes(i)){ v.push(i); L.set('papas',v); } }
+function papaHTML(){
+  const p=PAPAS[papaActual()], l=idioma(), fecha=new Date(p.d+'T12:00:00').toLocaleDateString(LANG_HTML[l],{day:'numeric',month:'long',year:'numeric'});
+  return `<article class="tarjeta papa" data-papa="${papaActual()}"><p class="eyebrow">${t('papa_et')}${(S.plan||[]).includes(p.e)?' · <strong>'+EST[p.e].corto+'</strong>':''}</p><blockquote lang="${LANG_HTML[l]}">${esc(p[l])}</blockquote>
+    <p class="quien"><b>${t(p.a==='l'?'papa_l':'papa_f')}</b> · ${t('pk_'+p.k)}${p.n?' «'+esc(p.n)+'»':''}, ${fecha}. <a href="${papaURL(p,l)}" target="_blank" rel="noopener">${t('papa_leer')}</a></p></article>`;
+}
+const GLORIA_URL={es:'https://www.conferenciaepiscopal.es/biblia/lucas/#cap2',it:'https://www.bibbiaedu.it/CEI2008/nt/Lc/2/'};
 function vFinal(){
+  const gu=GLORIA_URL[idioma()];
   return `<section class="pantalla final">
   <div class="retablo abierto" style="--maxh:54dvh">${escena('final',nombresCielo(S.hechos.map(h=>h.n)))}</div>
-  <div class="cab"><p class="eyebrow">${t('fin_eyebrow')}</p><h2>${t('fin_h')}</h2><p class="gloria">${t('fin_gloria')}</p><p class="lead">${t('fin_lead')}</p></div>
-  <div><p class="eyebrow" style="margin-bottom:10px">${t('fin_repasa')}</p><div class="rejilla">
-    <article class="tarjeta t-1"><h3>${t('fin_g1')}</h3><p class="contexto">${t('fin_g1p')}</p></article>
-    <article class="tarjeta t-2"><h3>${t('fin_g2')}</h3><p class="contexto">${t('fin_g2p')}</p></article>
-    <article class="tarjeta t-4"><h3>${t('fin_g3')}</h3><p class="contexto">${t('fin_g3p')}</p></article></div></div>
+  <div class="cab"><p class="eyebrow">${t('fin_eyebrow')}</p><h2>${t('fin_h')}</h2><p class="gloria">${t('fin_gloria')}</p><p class="ref gloria-ref">${gu?`<a href="${gu}" target="_blank" rel="noopener">${t('fin_gloria_ref')}</a>`:t('fin_gloria_ref')}</p><p class="lead">${t('fin_lead')}</p></div>
   <div class="panel"><p class="eyebrow">${t('fin_pal_t')}</p><p>${t('fin_pal_p')}</p>
     ${puedeEscribir()?`<form class="fila" id="f-palabra"><input id="in-palabra" maxlength="20" placeholder="${t('ph_palabra')}" autocomplete="off" aria-label="${t('aria_palabra')}"><button class="btn primario">${t('btn_dejar')}</button></form>`:''}
     <ul class="palabras" id="palabras">${palabrasHTML()}</ul></div>
-  <article class="tarjeta t-3"><p class="sello-fuente"><svg aria-hidden="true"><use href="#i-nosotros"/></svg>${t('fin_nos_et')}</p><p class="pregunta">${t('fin_nos')}</p><p class="quien">${t('fin_abrazo')}</p></article>
+  <div class="si-tiempo"><p class="eyebrow" style="margin-bottom:10px">${t('fin_repasa')}</p><div class="rejilla">
+    <article class="tarjeta t-1"><h3>${t('fin_g1')}</h3><p class="contexto">${t('fin_g1p')}</p></article>
+    <article class="tarjeta t-2"><h3>${t('fin_g2')}</h3><p class="contexto">${t('fin_g2p')}</p></article>
+    <article class="tarjeta t-4"><h3>${t('fin_g3')}</h3><p class="contexto">${t('fin_g3p')}</p></article></div></div>
+  ${papaHTML()}
   <div class="panel"><p class="eyebrow">${t('fin_llev')}</p><ul class="llevamos">${S.hechos.map(h=>`<li><span><b>${esc(h.n)}</b> · <small>${EST[h.id].titulo}</small></span><span>${EST[h.id].gesto}</span></li>`).join('')}</ul>
     <div class="acciones"><button class="btn linea" data-act="copiar">${t('btn_copiar')}</button><span class="ref" id="copiado" role="status"></span></div></div>
   <p class="bendicion">${t('fin_bend')}</p>
@@ -268,11 +293,12 @@ const ACC={
     if(Red.salas&&!Red.codigo){ ocupadoSesion=true; aviso=null; const ok=await Red.abre(); ocupadoSesion=false; if(!ok){ Red.suelta(); aviso='ses_error'; pintar(); return; } }   /* abrir una sesión nueva: el servidor da el código */
     if(!puedeReiniciar()) return; ACC['cerrar-guia'](); const dentroAntes=Red.salas&&S.rev>0&&S.disp?S.disp:{};
     S=NUEVO(); S.anfitrion=Red.uid||null; if(Red.salas&&Red.uid) S.disp=Object.assign({},dentroAntes,{[Red.uid]:{t:Date.now()}});   /* quienes ya estaban en la sesión siguen dentro */
+    if(Red.uid) S.vis={[Red.uid]:{l:vistasPapa()}};
     yo={id:S.id,k:null,host:true}; L.set('yo',yo); dentro=true; giroVisto=null; setMusica(true); guardar(true); pintar(); window.scrollTo(0,0);
   },
   entrar(){
     if(Red.salas){ if(!Red.codigo||!Red.existe) return; if(S.cerrada&&!soyMiembro()){ expulsa('ses_cerrada'); return; } if(!soyMiembro()) guardarMapa('disp',Red.uid,{t:Date.now()}); aviso=null; }
-    dentro=true; if(Red.vivo&&!esAnfitrion()) setMusica(false); pintar(); window.scrollTo(0,0);},
+    dentro=true; publicaVistas(); if(Red.vivo&&!esAnfitrion()) setMusica(false); pintar(); window.scrollTo(0,0);},
   continuar(){const g=L.get('S'); if(g){S=Object.assign(NUEVO(),g); if(!LANGS.includes(S.lang)) S.lang=langLocal; dentro=true; pintar();}},
   soy(b){const k=b.dataset.k; if(!dentro||S.pantalla!=='inscripcion'||!S.jug[k]||S.jug[k].x) return; yo={id:S.id,k,host:!!(yo&&yo.id===S.id&&yo.host)}; L.set('yo',yo); pintar();},
   quitar(b){const k=b.dataset.k; if(!dentro||S.pantalla!=='inscripcion'||!S.jug[k]||!(esAnfitrion()||(yo&&yo.k===k))) return; guardarMapa('jug',k,{x:true}); if(yo&&yo.k===k){yo.k=null; L.set('yo',yo);} pintar();},
@@ -289,7 +315,7 @@ const ACC={
     const n=S.actual.n, id=S.plan[S.hechos.length]; S.hechos=[...S.hechos,{n,id}];
     const r=[...S.restantes], i=r.indexOf(n); if(i>-1) r.splice(i,1); S.restantes=r;
     S.actual=null; S.giro=null; S.beat=1; S.fase='relato';
-    if(S.hechos.length>=S.plan.length) ir('final');
+    if(S.hechos.length>=S.plan.length){ S.papa=eligePapa(); ir('final'); }
     else {Mus.luz(); S.pantalla='ruleta'; guardar(); recienEncendida=true; pintar(); window.scrollTo(0,0);}
   },'oracion'),
   musica(){setMusica(!Mus.on);},
