@@ -145,8 +145,7 @@ function vHome(){
   ${aviso?`<p class="aviso-ses" role="alert">${t(aviso)}</p>`:''}
   ${hay?`<p class="ref">${Red.codigo?`${t('ses_sesion')} <b class="pin-mini">${esc(pin(Red.codigo))}</b> · `:''}${t('home_enmarcha',{n,c:t(n===1?'caminante':'caminantes')})}</p>`:''}
   ${Red.codigo?`<p><button class="enlace" data-act="salir-sesion">${t('ses_otra')}</button></p>`:''}
-  <ol class="tres"><li><span>${t('home_1')}</span></li><li><span>${t('home_2')}</span></li><li><span>${t('home_3')}</span></li></ol>
-  <p class="ref">${t('home_multi')}</p></div></section>`;
+  </div></section>`;
 }
 function vInscripcion(){
   const js=lista(S.jug), n=js.length, plan=planPara(n), lleno=n>=MAX, host=esAnfitrion(), mio=miNombre(), ver=!puedeEscribir();
