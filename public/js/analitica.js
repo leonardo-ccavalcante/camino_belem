@@ -3,7 +3,9 @@
    cuando existen las variables POSTHOG_PROJECT_TOKEN y POSTHOG_HOST. Sin ellas, Ana.ev() no hace nada
    y no se carga nada de PostHog.
    Privacidad:
-   · sin cookies ni almacenamiento en el navegador (persistence 'memory'): no hace falta aviso de cookies;
+   · sin cookies ni almacenamiento en el navegador (cookieless_mode 'always'): no hace falta aviso de cookies.
+     PostHog cuenta los visitantes con un identificador anónimo que calcula en su servidor y cambia cada día.
+     Necesita «Enable cookieless tracking» activado en el proyecto de PostHog; sin eso, descarta los eventos;
    · sin perfiles de persona, sin grabación de sesión y sin captura automática de clics
      (los botones llevan nombres de personas);
    · se envían la visita y unos pocos eventos del juego, sin nombres ni palabras escritas;
@@ -23,7 +25,7 @@ const Ana={
   window.posthog.init(c.k,{
     api_host:c.h,
     defaults:'2026-08-30',
-    persistence:'memory',
+    cookieless_mode:'always',
     person_profiles:'identified_only',
     autocapture:false,
     disable_session_recording:true,

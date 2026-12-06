@@ -132,7 +132,7 @@ O que não é enviado, por configuração em `public/js/analitica.js`:
 
 - nomes das pessoas e palavras escritas (não há captura automática de cliques, porque os botões levam nomes);
 - gravação de sessão;
-- cookies ou dados guardados no navegador (`persistence: 'memory'`), então não é preciso aviso de cookies; em troca, cada visita conta como um visitante novo;
+- cookies ou dados guardados no navegador (`cookieless_mode: 'always'`), então não é preciso aviso de cookies. O PostHog conta os visitantes com um identificador anônimo calculado no servidor dele, que muda a cada dia. Para isso o projeto precisa ter **Enable cookieless tracking** ligado (*Settings → Web analytics*); sem essa opção, o PostHog descarta os eventos;
 - o código da sessão, que é retirado dos endereços antes do envio.
 
 A versão em arquivo único (artifact do Claude) não leva PostHog.
