@@ -94,7 +94,7 @@ function aplicarIdioma(){
   document.documentElement.lang=LANG_HTML[idioma()];
   $('#marca-t').textContent=t('marca'); $('#marca').setAttribute('aria-label',t('aria_inicio'));
   $('#btn-musica').textContent=t('musica'); $('#btn-guia').textContent=t('guia');
-  const bl=$('#btn-lang'); bl.textContent=idioma().toUpperCase(); bl.setAttribute('aria-label',t('idioma')+': '+LANG_NOMBRE[idioma()]); bl.title=LANGS.map(l=>LANG_NOMBRE[l]).join(' · ');
+  const sl=$('#sel-lang'); $('#lang-c').textContent=idioma().toUpperCase(); if(!sl.options.length) sl.innerHTML=LANGS.map(l=>`<option value="${l}" lang="${LANG_HTML[l]}">${LANG_NOMBRE[l]}</option>`).join(''); sl.value=idioma(); sl.setAttribute('aria-label',t('idioma')+': '+LANG_NOMBRE[idioma()]); $('#btn-lang').title=t('idioma');
   $('#guia-c').innerHTML=`<h2>${t('g_h')}</h2><h3>${t('g_h1')}</h3><p>${t('g_p1')}${Red.salas?' '+t('g_ses'):''}</p><h3>${t('g_h2')}</h3><p>${t('g_p2')}</p><p>${t('g_p3')}</p><h3>${t('g_h3')}</h3><p>${t('g_p4')}</p><h3>${t('g_h4')}</h3><p>${t('g_p5')}</p><div class="acciones"><button class="btn primario" data-act="cerrar-guia">${t('btn_entendido')}</button><button class="btn linea" id="btn-cero" data-act="crear">${t('btn_cero')}</button></div>`;
 }
 function alCambio(prev){
@@ -235,16 +235,21 @@ function eligePapa(){
   if(!c.length) c=todas.filter(i=>!mias.has(i));         /* al menos, que sea nueva para este dispositivo */
   if(!c.length){ L.set('papas',[]); c=todas; }           /* ya las vio todas: vuelve a empezar */
   c=delCamino(c);
+  const enIdioma=c.filter(i=>PAPAS[i][idioma()]); if(enIdioma.length) c=enIdioma;   /* mejor una que exista en el idioma de la sesión */
   return c[Math.floor(Math.random()*c.length)];
 }
 const papaActual=()=>Number.isInteger(S.papa)&&PAPAS[S.papa]?S.papa:[...String(S.id)].reduce((a,c)=>(a*31+c.charCodeAt(0))>>>0,7)%PAPAS.length;
 function marcaPapa(){ const v=vistasPapa(), i=papaActual(); if(!v.includes(i)){ v.push(i); L.set('papas',v); } }
+const COMILLAS={en:'“”',de:'„“'};   /* comillas del título de una carta, según el idioma */
 function papaHTML(){
-  const p=PAPAS[papaActual()], l=idioma(), fecha=new Date(p.d+'T12:00:00').toLocaleDateString(LANG_HTML[l],{day:'numeric',month:'long',year:'numeric'});
-  return `<article class="tarjeta papa" data-papa="${papaActual()}"><p class="eyebrow">${t('papa_et')}${(S.plan||[]).includes(p.e)?' · <strong>'+EST[p.e].corto+'</strong>':''}</p><blockquote lang="${LANG_HTML[l]}">${esc(p[l])}</blockquote>
-    <p class="quien"><b>${t(p.a==='l'?'papa_l':'papa_f')}</b> · ${t('pk_'+p.k)}${p.n?' «'+esc(p.n)+'»':''}, ${fecha}. <a href="${papaURL(p,l)}" target="_blank" rel="noopener">${t('papa_leer')}</a></p></article>`;
+  const p=PAPAS[papaActual()], l=idioma(), lt=papaLang(p,l), fecha=new Date(p.d+'T12:00:00').toLocaleDateString(LANG_HTML[l],{day:'numeric',month:'long',year:'numeric'});
+  return `<article class="tarjeta papa" data-papa="${papaActual()}"><p class="eyebrow">${t('papa_et')}${(S.plan||[]).includes(p.e)?' · <strong>'+EST[p.e].corto+'</strong>':''}</p><blockquote lang="${LANG_HTML[lt]}">${esc(p[lt])}</blockquote>
+    <p class="quien"><b>${t(p.a==='l'?'papa_l':'papa_f')}</b> · ${t('pk_'+p.k)}${p.n?' '+(COMILLAS[l]||'«»')[0]+esc(p.n)+(COMILLAS[l]||'«»')[1]:''}, ${fecha}. <a href="${papaURL(p,lt)}" target="_blank" rel="noopener">${t('papa_leer')}</a></p></article>`;
 }
 const GLORIA_URL={es:'https://www.conferenciaepiscopal.es/biblia/lucas/#cap2',it:'https://www.bibbiaedu.it/CEI2008/nt/Lc/2/'};
+/* «Si tenemos tiempo…» es un desplegable: empieza cerrado y, si alguien lo abre, sigue abierto en su pantalla aunque esta se repinte. */
+let tiempoAbierto=null;
+document.addEventListener('click',e=>{ const su=e.target.closest&&e.target.closest('#si-tiempo > summary'); if(su) tiempoAbierto=su.parentNode.open?null:S.id; });   /* se anota al tocar, antes de que cambie */
 function vFinal(){
   const gu=GLORIA_URL[idioma()];
   return `<section class="pantalla final">
@@ -253,11 +258,11 @@ function vFinal(){
   <div class="panel"><p class="eyebrow">${t('fin_pal_t')}</p><p>${t('fin_pal_p')}</p>
     ${puedeEscribir()?`<form class="fila" id="f-palabra"><input id="in-palabra" maxlength="20" placeholder="${t('ph_palabra')}" autocomplete="off" aria-label="${t('aria_palabra')}"><button class="btn primario">${t('btn_dejar')}</button></form>`:''}
     <ul class="palabras" id="palabras">${palabrasHTML()}</ul></div>
-  <div class="si-tiempo"><p class="eyebrow" style="margin-bottom:10px">${t('fin_repasa')}</p><div class="rejilla">
+  ${papaHTML()}
+  <details class="si-tiempo" id="si-tiempo"${tiempoAbierto===S.id?' open':''}><summary><span class="eyebrow">${t('fin_repasa')}</span></summary><div class="rejilla">
     <article class="tarjeta t-1"><h3>${t('fin_g1')}</h3><p class="contexto">${t('fin_g1p')}</p></article>
     <article class="tarjeta t-2"><h3>${t('fin_g2')}</h3><p class="contexto">${t('fin_g2p')}</p></article>
-    <article class="tarjeta t-4"><h3>${t('fin_g3')}</h3><p class="contexto">${t('fin_g3p')}</p></article></div></div>
-  ${papaHTML()}
+    <article class="tarjeta t-4"><h3>${t('fin_g3')}</h3><p class="contexto">${t('fin_g3p')}</p></article></div></details>
   <div class="panel"><p class="eyebrow">${t('fin_llev')}</p><ul class="llevamos">${S.hechos.map(h=>`<li><span><b>${esc(h.n)}</b> · <small>${EST[h.id].titulo}</small></span><span>${EST[h.id].gesto}</span></li>`).join('')}</ul>
     <div class="acciones"><button class="btn linea" data-act="copiar">${t('btn_copiar')}</button><span class="ref" id="copiado" role="status"></span></div></div>
   <p class="bendicion">${t('fin_bend')}</p>
@@ -331,6 +336,8 @@ const ACC={
 };
 function setMusica(on){if(Mus.on!==on) Mus.toggle(); const b=$('#btn-musica'); if(b) b.setAttribute('aria-pressed',Mus.on?'true':'false');}
 document.addEventListener('click',e=>{const b=e.target.closest('[data-act]'); if(!b||b.disabled) return; const a=ACC[b.dataset.act]; if(a) a(b); Mus.start();});
+/* El idioma se elige en la lista de la barra; si el cambio no procede (no organiza, o la ruleta acaba de girar), la lista vuelve a su sitio. */
+document.addEventListener('change',e=>{ if(e.target.id!=='sel-lang') return; ACC.lang({dataset:{l:e.target.value}}); e.target.value=idioma(); Mus.start(); });
 document.addEventListener('submit',e=>{
   e.preventDefault();
   if(e.target.id==='f-codigo'){
