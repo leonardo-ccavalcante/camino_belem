@@ -41,7 +41,7 @@ const Red={vivo:false,doc:null,uid:null,puede:null,dueno:false,existe:false,prim
       this.doc=db.doc('partida/actual'); this.vivo=true;
       this.doc.onSnapshot(s=>this.recibe(s),()=>{this.vivo=false; estado();});
       estado();
-    }catch(e){}
+    }catch(e){ Ana.error(e,'sync_init'); }
   },
   engancha(c){
     this.suelta(); const doc=this.db.doc('sala/'+c); this.codigo=c; this.doc=doc; this.vivo=true; this.primera=true; this.existe=false;
@@ -50,12 +50,12 @@ const Red={vivo:false,doc:null,uid:null,puede:null,dueno:false,existe:false,prim
   },
   suelta(){ if(this.baja){ try{this.baja();}catch(e){} } this.baja=null; this.doc=null; this.vivo=false; this.codigo=null; this.existe=false; this.cola=null; this.puede=this.puede0; },
   async conecta(c){
-    let i; try{ i=await this.salas.mira(c); }catch(e){ return 'ses_error'; }
+    let i; try{ i=await this.salas.mira(c); }catch(e){ Ana.error(e,'session_lookup'); return 'ses_error'; }
     if(!i||!i.existe) return 'ses_noexiste'; if(i.cerrada&&!i.miembro) return 'ses_cerrada';
     if(!(await this.engancha(c))) return aviso||'ses_error';
     ponURL(c); return true;
   },
-  async abre(){ let c; try{ c=await this.salas.abre(); }catch(e){ return false; } if(!(await this.engancha(c))) return false; ponURL(c); return true; },
+  async abre(){ let c; try{ c=await this.salas.abre(); }catch(e){ Ana.error(e,'session_open'); return false; } if(!(await this.engancha(c))) return false; ponURL(c); return true; },
   recibe(snap){
     const primera=this.primera; this.primera=false; this.existe=!!snap.exists;
     if(!snap.exists){ if(dentro&&primera) this.envia(null,true); estado(); if(!dentro) pintar(); return; }
@@ -76,7 +76,8 @@ const Red={vivo:false,doc:null,uid:null,puede:null,dueno:false,existe:false,prim
   async bombea(){
     if(this.ocupado||!this.cola||!this.doc) return; this.ocupado=true; const {crear,p}=this.cola, doc=this.doc; this.cola=null;
     try{ if(crear||!this.existe){await doc.set(JSON.parse(JSON.stringify(S))); if(this.doc===doc) this.existe=true;} else await doc.update(p); }
-    catch(e){ if(this.doc===doc){ if(e&&e.code==='permission_denied'&&this.salas) expulsa('ses_cerrada'); else if(e&&(e.code==='invalid_argument'||e.code==='permission_denied')){this.puede=false; estado(); if(dentro) pintar();} } }
+    catch(e){ if(!(e&&e.code==='permission_denied')) Ana.error(e,'sync_write');   /* una sesión cerrada no es un fallo */
+      if(this.doc===doc){ if(e&&e.code==='permission_denied'&&this.salas) expulsa('ses_cerrada'); else if(e&&(e.code==='invalid_argument'||e.code==='permission_denied')){this.puede=false; estado(); if(dentro) pintar();} } }
     this.ocupado=false; this.bombea();
   }
 };

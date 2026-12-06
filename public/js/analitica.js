@@ -9,10 +9,14 @@
    · sin perfiles de persona, sin grabación de sesión y sin captura automática de clics
      (los botones llevan nombres de personas);
    · se envían la visita y unos pocos eventos del juego, sin nombres ni palabras escritas;
+   · errores: PostHog recoge solo los fallos de JavaScript no controlados (capture_exceptions), y Ana.error()
+     le pasa los que el juego atrapa al sincronizar. Llevan el mensaje y la traza del código, nada de lo escrito;
    · el código de la sesión (?sala=) se quita de las direcciones antes de enviarlas. */
 const Ana={
   on:false, cola:[],
   ev(n,p){ if(this.on){ try{ window.posthog.capture(n,p||{}); }catch(e){} } else if(this.cola&&this.cola.length<40) this.cola.push([n,p]); },
+  /* un error que el juego atrapa y del que conviene enterarse; «donde» dice en qué paso ocurrió */
+  error(e,donde){ if(!this.on) return; try{ window.posthog.captureException(e instanceof Error?e:new Error(String((e&&(e.code||e.message))||e)),{where:donde}); }catch(x){} },
   sinSala(u){ if(typeof u!=='string'||u.indexOf('sala=')<0) return u; try{ const x=new URL(u); x.searchParams.delete('sala'); return x.toString(); }catch(e){ return u; } },
   limpia(ev){ const pasa=o=>{ if(o&&typeof o==='object') for(const k in o) if(typeof o[k]==='string') o[k]=Ana.sinSala(o[k]); }; if(ev){ pasa(ev.properties); pasa(ev.$set); pasa(ev.$set_once); if(ev.properties){ pasa(ev.properties.$set); pasa(ev.properties.$set_once); } } return ev; }
 };
@@ -28,6 +32,7 @@ const Ana={
     cookieless_mode:'always',
     person_profiles:'identified_only',
     autocapture:false,
+    capture_exceptions:true,
     disable_session_recording:true,
     before_send:Ana.limpia
   });
