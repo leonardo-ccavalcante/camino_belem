@@ -128,6 +128,8 @@ Para testar no computador: copie `.env.example` para `.env`, preencha e rode `no
 
 O que é enviado: a visita (`$pageview`) e alguns eventos do jogo — `journey_created`, `session_joined`, `journey_started` (com o número de pessoas), `station_completed` (com a estação), `journey_finished`, `manger_word_left`, `language_changed` e `reflection_opened`. Cada um leva o idioma e se é sessão ou um aparelho só.
 
+Erros (*Error tracking* do PostHog): os erros de JavaScript não tratados no navegador são capturados automaticamente (`capture_exceptions`), e o jogo envia também as falhas que ele mesmo trata ao sincronizar (abrir sessão, procurar um código, gravar a partida), com o passo em que ocorreram. O código não é minificado, então os rastros já apontam para os arquivos de `public/js` e não é preciso subir source maps. O servidor (`server.js`) não envia erros ao PostHog: eles ficam nos logs do Railway.
+
 O que não é enviado, por configuração em `public/js/analitica.js`:
 
 - nomes das pessoas e palavras escritas (não há captura automática de cliques, porque os botões levam nomes);
