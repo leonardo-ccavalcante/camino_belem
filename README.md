@@ -68,6 +68,7 @@ public/
     scenes.js             cenas animadas em SVG
     audio.js              música sintetizada (Web Audio)
     net.js                sincronização com o servidor (fora do Claude)
+    analitica.js          PostHog, opcional (só com as variáveis do servidor)
     app.js                estado do jogo, telas e ações
 scripts/build-single.js   gera dist/index.html, o jogo em um arquivo só
 test/suite.js             bateria de testes automatizados (cada tela e cada regra)
@@ -113,6 +114,28 @@ O relato animado de cada estação é uma narração livre. O versículo exibido
 - **Alemão:** tradução livre, identificada assim na tela, com a citação.
 
 Nestes três idiomas não usei as Bíblias oficiais dos bispos (NABRE, AELF, Einheitsübersetzung), que têm direitos reservados. Para trocá-las basta editar o campo `palabra` de cada estação em `data.en.js`, `data.fr.js` e `data.de.js`, e os textos `pal_fuente` e `fin_gloria` em `i18n.js`.
+
+## Analítica com PostHog (opcional)
+
+O jogo só carrega o PostHog se o servidor tiver estas duas variáveis (no Railway: *Variables* do serviço). Sem elas, nada é carregado nem enviado.
+
+| Variável | Valor |
+| --- | --- |
+| `POSTHOG_PROJECT_TOKEN` | o token do projeto (`phc_…`), em *Project settings* do PostHog |
+| `POSTHOG_HOST` | `https://eu.i.posthog.com` (nuvem europeia) ou `https://us.i.posthog.com` |
+
+Para testar no computador: copie `.env.example` para `.env`, preencha e rode `node --env-file=.env server.js`.
+
+O que é enviado: a visita (`$pageview`) e alguns eventos do jogo — `journey_created`, `session_joined`, `journey_started` (com o número de pessoas), `station_completed` (com a estação), `journey_finished`, `manger_word_left`, `language_changed` e `reflection_opened`. Cada um leva o idioma e se é sessão ou um aparelho só.
+
+O que não é enviado, por configuração em `public/js/analitica.js`:
+
+- nomes das pessoas e palavras escritas (não há captura automática de cliques, porque os botões levam nomes);
+- gravação de sessão;
+- cookies ou dados guardados no navegador (`persistence: 'memory'`), então não é preciso aviso de cookies; em troca, cada visita conta como um visitante novo;
+- o código da sessão, que é retirado dos endereços antes do envio.
+
+A versão em arquivo único (artifact do Claude) não leva PostHog.
 
 ## Reflexão final dos papas
 

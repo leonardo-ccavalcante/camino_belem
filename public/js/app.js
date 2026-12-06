@@ -291,24 +291,24 @@ const ACC={
   inicio(){dentro=false; pintar();},
   'salir-sesion'(){ if(!Red.salas||ocupadoSesion) return; Red.suelta(); S=NUEVO(); dentro=false; aviso=null; ponURL(''); estado(); pintar(); },
   'copiar-enlace'(){ if(!Red.codigo) return; const pon=k=>{const el=$('#enlace-ok'); if(el) el.textContent=t(k);}; try{ navigator.clipboard.writeText(location.origin+location.pathname+'?sala='+Red.codigo).then(()=>pon('enlace_ok'),()=>pon('cop_ko')); }catch(e){ pon('cop_ko'); } },
-  lang(b){const l=(b&&b.dataset&&b.dataset.l)||LANGS[(LANGS.indexOf(idioma())+1)%LANGS.length]; if(!LANGS.includes(l)) return; if(dentro){ if(!esAnfitrion()||(S.giro&&Date.now()-S.giro.id<(window.__RAPIDO?600:6000))) return; langLocal=l; L.set('lang',l); S.lang=l; guardar(); pintar(); } else { langLocal=l; L.set('lang',l); pintar(); }},
+  lang(b){const l=(b&&b.dataset&&b.dataset.l)||LANGS[(LANGS.indexOf(idioma())+1)%LANGS.length]; if(!LANGS.includes(l)) return; if(dentro){ if(!esAnfitrion()||(S.giro&&Date.now()-S.giro.id<(window.__RAPIDO?600:6000))) return; langLocal=l; L.set('lang',l); S.lang=l; guardar(); pintar(); } else { langLocal=l; L.set('lang',l); pintar(); } Ana.ev('language_changed',{language:l,in_journey:!!dentro});},
   async crear(){
     if(ocupadoSesion) return;
     if(Red.salas&&!Red.codigo){ ocupadoSesion=true; aviso=null; const ok=await Red.abre(); ocupadoSesion=false; if(!ok){ Red.suelta(); aviso='ses_error'; pintar(); return; } }   /* abrir una sesión nueva: el servidor da el código */
     if(!puedeReiniciar()) return; ACC['cerrar-guia'](); const dentroAntes=Red.salas&&S.rev>0&&S.disp?S.disp:{};
     S=NUEVO(); S.anfitrion=Red.uid||null; if(Red.salas&&Red.uid) S.disp=Object.assign({},dentroAntes,{[Red.uid]:{t:Date.now()}});   /* quienes ya estaban en la sesión siguen dentro */
     if(Red.uid) S.vis={[Red.uid]:{l:vistasPapa()}};
-    yo={id:S.id,k:null,host:true}; L.set('yo',yo); dentro=true; giroVisto=null; setMusica(true); guardar(true); pintar(); window.scrollTo(0,0);
+    yo={id:S.id,k:null,host:true}; L.set('yo',yo); dentro=true; giroVisto=null; setMusica(true); guardar(true); pintar(); window.scrollTo(0,0); Ana.ev('journey_created',anaBase());
   },
   entrar(){
     if(Red.salas){ if(!Red.codigo||!Red.existe) return; if(S.cerrada&&!soyMiembro()){ expulsa('ses_cerrada'); return; } if(!soyMiembro()) guardarMapa('disp',Red.uid,{t:Date.now()}); aviso=null; }
-    dentro=true; publicaVistas(); if(Red.vivo&&!esAnfitrion()) setMusica(false); pintar(); window.scrollTo(0,0);},
+    dentro=true; publicaVistas(); if(Red.vivo&&!esAnfitrion()) setMusica(false); pintar(); window.scrollTo(0,0); if(Red.salas&&!esAnfitrion()) Ana.ev('session_joined',anaBase());},
   continuar(){const g=L.get('S'); if(g){S=Object.assign(NUEVO(),g); if(!LANGS.includes(S.lang)) S.lang=langLocal; dentro=true; pintar();}},
   soy(b){const k=b.dataset.k; if(!dentro||S.pantalla!=='inscripcion'||!S.jug[k]||S.jug[k].x) return; yo={id:S.id,k,host:!!(yo&&yo.id===S.id&&yo.host)}; L.set('yo',yo); pintar();},
   quitar(b){const k=b.dataset.k; if(!dentro||S.pantalla!=='inscripcion'||!S.jug[k]||!(esAnfitrion()||(yo&&yo.k===k))) return; guardarMapa('jug',k,{x:true}); if(yo&&yo.k===k){yo.k=null; L.set('yo',yo);} pintar();},
   'a-umbral':H(()=>{if(nombres().length){ S.cerrada=true; ir('umbral'); }},'inscripcion'),   /* preparar la salida cierra la sesión a personas nuevas */
   'a-nombres':H(()=>{ S.cerrada=false; ir('inscripcion'); },'umbral'),
-  salir:H(()=>{const ns=nombres().slice(0,MAX); if(!ns.length) return; S.plan=planPara(ns.length); S.hechos=[]; S.restantes=ns; S.actual=null; S.giro=null; ir('ruleta');},'umbral'),
+  salir:H(()=>{const ns=nombres().slice(0,MAX); if(!ns.length) return; S.plan=planPara(ns.length); S.hechos=[]; S.restantes=ns; S.actual=null; S.giro=null; ir('ruleta'); Ana.ev('journey_started',Object.assign(anaBase(),{players:ns.length}));},'umbral'),
   girar,
   abrir:G(()=>{S.beat=1; S.fase='relato'; ir('relato');},'ruleta'),
   'beat-next':G(()=>{const nb=estActual().beats.length; if(S.beat<nb) S.beat++; else S.fase='palabra'; guardar(); pintarNarra();},'relato'),
@@ -319,7 +319,8 @@ const ACC={
     const n=S.actual.n, id=S.plan[S.hechos.length]; S.hechos=[...S.hechos,{n,id}];
     const r=[...S.restantes], i=r.indexOf(n); if(i>-1) r.splice(i,1); S.restantes=r;
     S.actual=null; S.giro=null; S.beat=1; S.fase='relato';
-    if(S.hechos.length>=S.plan.length){ S.papa=eligePapa(); ir('final'); }
+    Ana.ev('station_completed',Object.assign(anaBase(),{station:id,position:S.hechos.length,stations:S.plan.length}));
+    if(S.hechos.length>=S.plan.length){ S.papa=eligePapa(); ir('final'); Ana.ev('journey_finished',Object.assign(anaBase(),{players:S.plan.length})); }
     else {Mus.luz(); S.pantalla='ruleta'; guardar(); recienEncendida=true; pintar(); window.scrollTo(0,0);}
   },'oracion'),
   musica(){setMusica(!Mus.on);},
@@ -335,6 +336,9 @@ const ACC={
   }
 };
 function setMusica(on){if(Mus.on!==on) Mus.toggle(); const b=$('#btn-musica'); if(b) b.setAttribute('aria-pressed',Mus.on?'true':'false');}
+/* Analítica: datos comunes de cada evento (nunca nombres ni textos escritos) y el enlace al texto del Papa. */
+function anaBase(){ return {language:S.lang,mode:Red.salas?'session':'solo'}; }
+document.addEventListener('click',e=>{ const a=e.target.closest&&e.target.closest('.papa a'); if(a){ const p=PAPAS[papaActual()]; Ana.ev('reflection_opened',Object.assign(anaBase(),{pope:p.a==='l'?'leo-xiv':'francis',document_date:p.d})); } });
 document.addEventListener('click',e=>{const b=e.target.closest('[data-act]'); if(!b||b.disabled) return; const a=ACC[b.dataset.act]; if(a) a(b); Mus.start();});
 /* El idioma se elige en la lista de la barra; si el cambio no procede (no organiza, o la ruleta acaba de girar), la lista vuelve a su sitio. */
 document.addEventListener('change',e=>{ if(e.target.id!=='sel-lang') return; ACC.lang({dataset:{l:e.target.value}}); e.target.value=idioma(); Mus.start(); });
@@ -354,7 +358,7 @@ document.addEventListener('submit',e=>{
   }
   if(e.target.id==='f-palabra'){
     const i=$('#in-palabra'); if(!i||!dentro||S.pantalla!=='final') return; const v=[...i.value.trim().replace(/\s+/g,' ')].slice(0,20).join('').trim(); if(!v||!puedeEscribir()) return;
-    guardarMapa('pal',WID+'-'+(++nk),{p:v,t:Date.now()}); pintarPalabras(); i.value='';
+    guardarMapa('pal',WID+'-'+(++nk),{p:v,t:Date.now()}); pintarPalabras(); i.value=''; Ana.ev('manger_word_left',anaBase());
     if(Mus.listo()) Mus.pluck(hz(['D5','F#5','A5','B5','E6'][lista(S.pal).length%5]),Mus.ctx.currentTime+.02,.05);
   }
   Mus.start();
