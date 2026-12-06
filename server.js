@@ -1,7 +1,7 @@
 'use strict';
 /* Camino a Belén — servidor.
    Sin dependencias: sirve public/ y sincroniza cada sesión (una "sala" con su código) entre dispositivos.
-     GET  /health                    → estado del servidor
+     GET  /health                    → estado del servidor (y la configuración de analítica, si la hay)
      POST /api/sala                  → abre una sesión y devuelve su código de 6 cifras
      GET  /api/sala/:id?u=disp       → {existe, cerrada, miembro}: para comprobar un código antes de entrar
      GET  /api/sala/:id/eventos?u=   → flujo de eventos (SSE) con la partida actual y cada cambio
@@ -16,6 +16,8 @@ const RAIZ=path.join(__dirname,'public');
 const MAX_SALAS=Number(process.env.MAX_SALAS)||500;      /* partidas simultáneas */
 const MAX_BYTES=64*1024;                                  /* tamaño máximo de una escritura y de una partida */
 const CADUCA_MS=24*3600e3;                                /* una sala sin nadie conectado se borra tras 24 h */
+/* Analítica con PostHog, opcional: solo si están las dos variables. El token de proyecto es público (acaba en el navegador). */
+const PH=(()=>{ const k=process.env.POSTHOG_PROJECT_TOKEN||'', h=(process.env.POSTHOG_HOST||'').replace(/\/+$/,''); return /^phc_[A-Za-z0-9_]{16,80}$/.test(k)&&/^https:\/\/[a-z0-9.-]{4,80}$/i.test(h)?{k,h}:null; })();
 const VACIA_MS=10*60e3;                                   /* y a los 10 minutos si nunca llegó a tener partida */
 const TIPOS={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json; charset=utf-8','.svg':'image/svg+xml','.png':'image/png','.jpg':'image/jpeg','.ico':'image/x-icon','.txt':'text/plain; charset=utf-8','.webmanifest':'application/manifest+json'};
 
@@ -111,7 +113,7 @@ const servidor=http.createServer((req,res)=>{
 });
 function atiende(req,res){
   let ruta, u=''; try{ const url=new URL(req.url,'http://x'); ruta=decodeURIComponent(url.pathname); u=url.searchParams.get('u')||''; }catch(e){ return fin(res,400,'Ruta no válida'); }
-  if(ruta==='/health'){ res.writeHead(200,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'}); let oyentes=0; for(const x of salas.values()) oyentes+=x.oyentes.size; return res.end(JSON.stringify({ok:true,sync:true,salas:salas.size,oyentes})); }
+  if(ruta==='/health'){ res.writeHead(200,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'}); let oyentes=0; for(const x of salas.values()) oyentes+=x.oyentes.size; return res.end(JSON.stringify(PH?{ok:true,sync:true,salas:salas.size,oyentes,ph:PH}:{ok:true,sync:true,salas:salas.size,oyentes})); }
   if(ruta==='/api/sala'){ if(req.method!=='POST') return fin(res,405,'Método no permitido'); req.resume(); return abre(res); }
   const m=/^\/api\/sala\/([^/]+)(\/eventos)?$/.exec(ruta);
   if(m){

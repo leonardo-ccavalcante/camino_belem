@@ -54,7 +54,7 @@
   };
   const user={id:async()=>uid,can:async()=>true,isOwner:async()=>false};
   let hay=null;
-  window.claude={use:async n=>{
+  window.claude={propio:true,use:async n=>{   /* «propio» distingue este adaptador del almacén real de Claude */
     if(hay===null){ try{ const r=await fetch('health',{cache:'no-store'}); hay=r.ok&&(await r.json()).sync===true; }catch(e){ hay=false; } }
     if(!hay) return null;
     return n==='db'?{doc:documento,salas}:n==='user'?user:null;
