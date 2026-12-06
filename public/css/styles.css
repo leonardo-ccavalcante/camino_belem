@@ -188,6 +188,10 @@ main{display:flex;flex-direction:column;align-items:center;padding:6px 16px 56px
 /* Final */
 .final h2{font-size:clamp(2.2rem,1.2rem + 5vw,4rem);line-height:1}
 .gloria{font-family:var(--display);font-style:italic;font-size:clamp(1.3rem,1rem + 1.8vw,1.9rem);color:var(--oro)}
+.gloria-ref{margin-top:-6px}.gloria-ref a,.papa a{color:var(--oro);text-underline-offset:3px}
+.papa{--tono:var(--oro);gap:12px}
+.papa blockquote{margin:0;font-family:var(--display);font-style:italic;font-size:clamp(1.45rem,1.05rem + 2.1vw,2.3rem);line-height:1.25;color:var(--lino);overflow-wrap:anywhere}
+.papa .quien{font-size:.92rem;line-height:1.5}.papa .quien b{color:var(--lino);font-weight:600}
 .rejilla{display:grid;gap:14px}
 @media(min-width:760px){.rejilla{grid-template-columns:repeat(3,1fr)}}
 .palabras{display:flex;flex-wrap:wrap;gap:8px;list-style:none;padding:0;margin:0}

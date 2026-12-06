@@ -61,6 +61,7 @@ public/
     data.pt.js            idem em português
     data.it.js            idem em italiano
     i18n.js               textos da interface nos três idiomas e seleção de idioma
+    papas.js              46 reflexões breves dos papas Francisco e Leão XIV (Advento e Natal), com fonte
     scenes.js             cenas animadas em SVG
     audio.js              música sintetizada (Web Audio)
     net.js                sincronização com o servidor (fora do Claude)
@@ -104,6 +105,16 @@ O relato animado de cada estação é uma narração livre. O versículo exibido
 - **Espanhol:** Sagrada Biblia, versão oficial da Conferencia Episcopal Española, com link para a passagem em conferenciaepiscopal.es/biblia.
 - **Italiano:** La Sacra Bibbia, CEI 2008, com link para a passagem em bibbiaedu.it.
 - **Português:** tradução livre provisória, identificada assim na tela, com a citação para ler na Bíblia da CNBB. Falta substituir pelos 14 versículos da edição da CNBB.
+
+## Reflexão final dos papas
+
+Na tela final aparece uma frase breve do papa Francisco ou do papa Leão XIV, com a fonte, a data e o link para o texto completo em vatican.va.
+
+- São 46 frases, de textos de Advento e de Natal (2013 a 2026): uma por documento, tirada da versão oficial em espanhol, português e italiano.
+- Cada frase está ligada a uma estação do caminho. No final, o jogo prefere uma frase ligada a uma estação que o grupo percorreu.
+- Todos na sessão veem a mesma. Cada aparelho lembra as que já viu e avisa a sessão ao entrar, para que a escolhida seja nova para todos enquanto houver frases novas.
+
+O «Glória» da tela final cita Lucas 2,14 no texto da CEE (espanhol) e da CEI 2008 (italiano); em português segue em tradução livre.
 
 ## Licença
 
